@@ -1,8 +1,18 @@
 name: CI
 on: [push, pull_request]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16-alpine
@@ -13,19 +23,20 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U tablr -d tablr"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+          --health-start-period 5s --health-interval 5s --health-timeout 3s --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+          --health-start-period 5s --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       DATABASE_URL: postgresql://tablr:tablr@localhost:5432/tablr?schema=public
       REDIS_URL: redis://localhost:6379
       NEXT_PUBLIC_APP_URL: http://localhost:3000
       FEATURE_FLAGS: ""
       INVENTORY_WINDOW_DAYS: "30"
+      NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +49,11 @@ jobs:
         with: { version: 10 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: playwright-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint

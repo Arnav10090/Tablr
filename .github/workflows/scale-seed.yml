@@ -5,10 +5,17 @@ on:
   schedule:
     - cron: "0 20 * * 6" # Weekly (Sunday 01:30 IST)
 
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-seed
+  cancel-in-progress: false
+
 jobs:
   scale-seed:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
@@ -19,9 +26,10 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U tablr -d tablr_scale"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+          --health-start-period 5s --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       DATABASE_URL: postgresql://tablr:tablr@localhost:5432/tablr_scale?schema=public
+      NODE_OPTIONS: "--max-old-space-size=4096"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
