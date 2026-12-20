@@ -9,6 +9,9 @@ const querySchema = z.object({
   price: z.enum(["budget", "mid", "premium"]).optional(),
   rating: z.coerce.number().min(1).max(5).optional(),
   distanceKm: z.coerce.number().min(1).max(100).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lon: z.coerce.number().min(-180).max(180).optional(),
+  locality: z.string().trim().min(1).max(80).optional(),
   hasOffers: z
     .enum(["true", "false"])
     .transform((value) => value === "true")
@@ -48,7 +51,8 @@ export async function GET(request: Request): Promise<Response> {
       );
     return Response.json(await searchService.search(parsed.data), {
       headers: {
-        "Cache-Control": "public, max-age=15, stale-while-revalidate=30",
+        // Maximum 30s staleness (15s fresh + 15s stale-while-revalidate) per BK-11.
+        "Cache-Control": "public, max-age=15, stale-while-revalidate=15",
       },
     });
   } catch (error) {

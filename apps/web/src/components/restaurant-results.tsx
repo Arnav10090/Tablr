@@ -60,7 +60,12 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
           {item.ratingCount.toLocaleString("en-IN")}) ·{" "}
           {formatRupees(item.priceForTwoPaise)} for two
         </p>
-        <p>{item.distanceKm.toFixed(1)} km from city centre</p>
+        {item.distanceKm !== null && (
+          <p>
+            {item.distanceKm.toFixed(1)} km from{" "}
+            {item.distanceLabel ?? "selected location"}
+          </p>
+        )}
         {item.offer && <p className="offer-label">{item.offer}</p>}
         {item.nextSlots.length > 0 && (
           <div className="slot-row" aria-label="Next available times">

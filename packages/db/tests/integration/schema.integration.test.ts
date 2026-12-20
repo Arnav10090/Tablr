@@ -232,4 +232,56 @@ describe("M1 database integrity and seed", () => {
       "NO_SHOW",
     ]);
   });
+
+  it("removes a just-booked or just-blocked slot from live availability immediately", async () => {
+    const liveDayStart = new Date(Date.UTC(2027, 0, 14, 18, 30, 0)); // 2027-01-15 00:00 IST
+    const liveSlotTime = new Date(Date.UTC(2027, 0, 15, 13, 30, 0)); // 2027-01-15 19:00 IST
+    const liveSlot = await db.slotInventory.create({
+      data: {
+        outletId,
+        startsAt: liveSlotTime,
+        totalCovers: 4,
+        onlineCap: 4,
+        heldCovers: 0,
+        bookedCovers: 0,
+      },
+    });
+
+    async function queryLiveSlots(partySize: number) {
+      return db.$queryRaw<{ id: string }[]>`
+        SELECT s.id
+        FROM "SlotInventory" s
+        JOIN "Outlet" o ON o.id = s."outletId"
+        WHERE s."outletId" = ${outletId}
+          AND o.status = 'LIVE'
+          AND s."startsAt" = ${liveSlotTime}
+          AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${partySize}
+          AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${partySize}
+          AND NOT EXISTS (
+            SELECT 1 FROM "BlockedDate" b
+            WHERE b."outletId" = o.id AND b.date = ${liveDayStart}
+          )
+      `;
+    }
+
+    expect(await queryLiveSlots(4)).toEqual([{ id: liveSlot.id }]);
+
+    // Just-booked: consuming 2 covers leaves only 2, so partySize=4 disappears immediately.
+    await db.slotInventory.update({
+      where: { id: liveSlot.id },
+      data: { bookedCovers: 2 },
+    });
+    expect(await queryLiveSlots(4)).toEqual([]);
+    expect(await queryLiveSlots(2)).toEqual([{ id: liveSlot.id }]);
+
+    // Just-blocked: blocking the date hides the slot even for partySize=2 immediately.
+    await db.blockedDate.create({
+      data: {
+        outletId,
+        date: liveDayStart,
+        reason: "Private event",
+      },
+    });
+    expect(await queryLiveSlots(2)).toEqual([]);
+  });
 });

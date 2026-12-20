@@ -1,4 +1,5 @@
 import { SearchAutocomplete } from "./search-autocomplete";
+import { LocationPicker } from "./location-picker";
 
 const amenityOptions = [
   "Pure veg",
@@ -92,6 +93,12 @@ export function SearchForm({
             <option value="4.5">4.5+ stars</option>
           </select>
         </label>
+        <LocationPicker
+          city={city}
+          initialLocality={params.get("locality") ?? ""}
+          initialLat={params.get("lat") ?? ""}
+          initialLon={params.get("lon") ?? ""}
+        />
         <label>
           Distance
           <select

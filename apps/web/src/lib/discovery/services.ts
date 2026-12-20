@@ -1,4 +1,5 @@
 import { Prisma, db } from "@tablr/db";
+import { resolveSelectedPoint } from "./geo";
 
 export type SearchInput = {
   city: string;
@@ -7,6 +8,9 @@ export type SearchInput = {
   price?: "budget" | "mid" | "premium";
   rating?: number;
   distanceKm?: number;
+  lat?: number;
+  lon?: number;
+  locality?: string;
   hasOffers?: boolean;
   amenity?: string[];
   sort?: "relevance" | "rating" | "distance" | "price" | "popularity" | "offer";
@@ -24,7 +28,8 @@ export type RestaurantCard = {
   priceForTwoPaise: number;
   rating: number;
   ratingCount: number;
-  distanceKm: number;
+  distanceKm: number | null;
+  distanceLabel: string | null;
   photo: string;
   cuisines: string[];
   offer: string | null;
@@ -63,6 +68,13 @@ function localIstToUtc(day: string, clock: string): Date {
   );
 }
 
+const AUTOCOMPLETE_CACHE_TTL_MS = 15_000;
+const AUTOCOMPLETE_CACHE_MAX = 500;
+const autocompleteCache = new Map<
+  string,
+  { expiresAt: number; value: { label: string; kind: string }[] }
+>();
+
 export class PostgresAvailabilityService implements AvailabilityService {
   async findAvailable(
     input: Pick<SearchInput, "city" | "date" | "time" | "partySize">,
@@ -76,20 +88,25 @@ export class PostgresAvailabilityService implements AvailabilityService {
     const rows = await db.$queryRaw<
       { outletId: string; startsAt: Date }[]
     >(Prisma.sql`
-      SELECT s."outletId", s."startsAt"
-      FROM "SlotInventory" s
-      JOIN "Outlet" o ON o.id = s."outletId"
-      JOIN "City" c ON c.id = o."cityId"
-      WHERE c.slug = ${input.city} AND o.status = 'LIVE'
-        AND s."startsAt" >= ${from} AND s."startsAt" < ${to}
-        AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
-        AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
-        AND NOT EXISTS (SELECT 1 FROM "BlockedDate" b WHERE b."outletId" = o.id AND b.date = ${dateStart})
-      ORDER BY s."startsAt" ASC`);
+      SELECT ranked."outletId", ranked."startsAt"
+      FROM (
+        SELECT s."outletId", s."startsAt",
+          ROW_NUMBER() OVER (PARTITION BY s."outletId" ORDER BY s."startsAt" ASC) AS rn
+        FROM "SlotInventory" s
+        JOIN "Outlet" o ON o.id = s."outletId"
+        JOIN "City" c ON c.id = o."cityId"
+        WHERE c.slug = ${input.city} AND o.status = 'LIVE'
+          AND s."startsAt" >= ${from} AND s."startsAt" < ${to}
+          AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+          AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+          AND NOT EXISTS (SELECT 1 FROM "BlockedDate" b WHERE b."outletId" = o.id AND b.date = ${dateStart})
+      ) ranked
+      WHERE ranked.rn <= 3
+      ORDER BY ranked."outletId", ranked."startsAt" ASC`);
     const result = new Map<string, string[]>();
     for (const row of rows) {
       const values = result.get(row.outletId) ?? [];
-      if (values.length < 3) values.push(row.startsAt.toISOString());
+      values.push(row.startsAt.toISOString());
       result.set(row.outletId, values);
     }
     return result;
@@ -149,15 +166,26 @@ export class PostgresSearchService implements SearchService {
     const rating = input.rating
       ? Prisma.sql`AND o.rating >= ${input.rating}`
       : Prisma.empty;
-    const cityCenter =
-      input.city === "nagpur"
-        ? [21.1458, 79.0882]
-        : input.city === "pune"
-          ? [18.5204, 73.8567]
-          : [19.076, 72.8777];
-    const distance = input.distanceKm
-      ? Prisma.sql`AND (power(o.latitude - ${cityCenter[0]}, 2) + power((o.longitude - ${cityCenter[1]}) * 0.93, 2)) <= power(${input.distanceKm / 111}, 2)`
-      : Prisma.empty;
+    const selectedPoint = resolveSelectedPoint({
+      city: input.city,
+      lat: input.lat,
+      lon: input.lon,
+      locality: input.locality,
+    });
+    const haversineExpr = selectedPoint
+      ? Prisma.sql`(6371 * 2 * asin(sqrt(least(1.0,
+          power(sin(radians((o.latitude::float8 - ${selectedPoint.lat}) / 2)), 2) +
+          cos(radians(${selectedPoint.lat})) * cos(radians(o.latitude::float8)) *
+          power(sin(radians((o.longitude::float8 - ${selectedPoint.lon}) / 2)), 2)
+        ))))`
+      : null;
+    const distanceSelect = haversineExpr
+      ? Prisma.sql`${haversineExpr} AS distance_km_raw`
+      : Prisma.sql`NULL::float8 AS distance_km_raw`;
+    const distance =
+      haversineExpr && input.distanceKm
+        ? Prisma.sql`AND ${haversineExpr} <= ${input.distanceKm}`
+        : Prisma.empty;
     const amenities = input.amenity?.length
       ? Prisma.sql`AND (
       SELECT count(DISTINCT a.name) FROM "OutletAmenity" oa JOIN "Amenity" a ON a.id=oa."amenityId"
@@ -196,14 +224,16 @@ export class PostgresSearchService implements SearchService {
             : input.sort === "offer"
               ? Prisma.sql`listing.offer_title DESC NULLS LAST`
               : input.sort === "distance"
-                ? Prisma.sql`(power(listing.latitude - CASE listing.city_slug WHEN 'nagpur' THEN 21.1458 WHEN 'pune' THEN 18.5204 ELSE 19.076 END, 2) + power(listing.longitude - CASE listing.city_slug WHEN 'nagpur' THEN 79.0882 WHEN 'pune' THEN 73.8567 ELSE 72.8777 END, 2)) ASC`
+                ? selectedPoint
+                  ? Prisma.sql`listing.distance_km_raw ASC NULLS LAST, listing.rating DESC`
+                  : Prisma.sql`listing.rating DESC, listing."ratingCount" DESC`
                 : Prisma.sql`listing.relevance DESC, listing.rating DESC`;
     const baseQuery = Prisma.sql`
       WITH listing AS (
         SELECT o.*, c.slug AS city_slug, p.url AS photo_url, cuisine_names.names AS cuisine_names,
           (SELECT f.title FROM "Offer" f WHERE f."outletId"=o.id AND f.active=true AND f."endsAt">now() ORDER BY f."percentOff" DESC NULLS LAST LIMIT 1) AS offer_title,
           CASE WHEN ${query} = '' THEN 0::real ELSE greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query}))) END AS relevance,
-          round((sqrt(power(o.latitude - CASE c.slug WHEN 'nagpur' THEN 21.1458 WHEN 'pune' THEN 18.5204 ELSE 19.076 END, 2) + power((o.longitude - CASE c.slug WHEN 'nagpur' THEN 79.0882 WHEN 'pune' THEN 73.8567 ELSE 72.8777 END) * 0.93, 2)) * 111)::numeric, 1)::float AS distance_km
+          ${distanceSelect}
         FROM "Outlet" o
         JOIN "City" c ON c.id=o."cityId"
         LEFT JOIN LATERAL (SELECT url FROM "Photo" WHERE "outletId"=o.id ORDER BY "sortOrder" LIMIT 1) p ON true
@@ -211,15 +241,18 @@ export class PostgresSearchService implements SearchService {
         WHERE c.slug=${input.city} AND o.status='LIVE'
         ${textSearch} ${cuisine} ${priceFilter} ${offer} ${rating} ${distance} ${amenities} ${availability}
       )
-      SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating, listing.distance_km AS "distanceKm",
+      SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating,
+        CASE WHEN listing.distance_km_raw IS NULL THEN NULL ELSE round(listing.distance_km_raw::numeric, 1)::float END AS "distanceKm",
         listing."ratingCount", coalesce(listing.photo_url,'/placeholders/dining.svg') AS photo,
         string_to_array(coalesce(listing.cuisine_names,''), ', ') AS cuisines, listing.offer_title AS offer,
         count(*) OVER()::int AS total
       FROM listing ORDER BY ${order} LIMIT 20 OFFSET ${offset}`;
     const [rows, slots] = await Promise.all([
-      db.$queryRaw<(Omit<RestaurantCard, "nextSlots"> & { total: number })[]>(
-        baseQuery,
-      ),
+      db.$queryRaw<
+        (Omit<RestaurantCard, "nextSlots" | "distanceLabel"> & {
+          total: number;
+        })[]
+      >(baseQuery),
       this.availability.findAvailable(input),
     ]);
     return {
@@ -232,6 +265,7 @@ export class PostgresSearchService implements SearchService {
         rating: row.rating,
         ratingCount: row.ratingCount,
         distanceKm: row.distanceKm,
+        distanceLabel: selectedPoint ? selectedPoint.label : null,
         photo: row.photo,
         cuisines: row.cuisines,
         offer: row.offer,
@@ -249,7 +283,14 @@ export class PostgresSearchService implements SearchService {
   ): Promise<{ label: string; kind: string }[]> {
     const query = normalizedQuery(queryText);
     if (!query) return [];
-    return db.$queryRaw<{ label: string; kind: string }[]>(Prisma.sql`
+    const cacheKey = `${city.toLowerCase()}:${query}`;
+    const now = Date.now();
+    const cached = autocompleteCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    const results = await db.$queryRaw<{ label: string; kind: string }[]>(
+      Prisma.sql`
       (SELECT o.name AS label, 'restaurant' AS kind, similarity(lower(o.name),lower(${query})) AS score
        FROM "Outlet" o JOIN "City" c ON c.id=o."cityId" WHERE c.slug=${city} AND o.status='LIVE'
        AND (o.name % ${query} OR o.name ILIKE ${`%${query}%`}) ORDER BY score DESC LIMIT 6)
@@ -270,7 +311,17 @@ export class PostgresSearchService implements SearchService {
       (SELECT cl.title AS label, 'collection' AS kind, similarity(lower(cl.title),lower(${query})) AS score
        FROM "Collection" cl JOIN "City" c ON c.id=cl."cityId" WHERE c.slug=${city}
        AND (lower(cl.title) % lower(${query}) OR cl.title ILIKE ${`%${query}%`}) ORDER BY score DESC LIMIT 4)
-      ORDER BY score DESC LIMIT 8`);
+      ORDER BY score DESC LIMIT 8`,
+    );
+    if (autocompleteCache.size >= AUTOCOMPLETE_CACHE_MAX) {
+      const oldestKey = autocompleteCache.keys().next().value;
+      if (oldestKey !== undefined) autocompleteCache.delete(oldestKey);
+    }
+    autocompleteCache.set(cacheKey, {
+      expiresAt: now + AUTOCOMPLETE_CACHE_TTL_MS,
+      value: results,
+    });
+    return results;
   }
 }
 

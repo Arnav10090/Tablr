@@ -49,6 +49,9 @@ export default async function SearchPage({
         : undefined,
     rating: query.rating ? Number(query.rating) : undefined,
     distanceKm: query.distanceKm ? Number(query.distanceKm) : undefined,
+    lat: query.lat ? Number(query.lat) : undefined,
+    lon: query.lon ? Number(query.lon) : undefined,
+    locality: query.locality || undefined,
     hasOffers: query.hasOffers === "true",
     amenity: params.getAll("amenity"),
     sort: [

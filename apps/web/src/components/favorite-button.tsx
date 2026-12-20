@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { wishlistStore } from "@/lib/wishlist";
 
-const STORAGE_KEY = "tablr:favorites";
 export function FavoriteButton({
   outletId,
   name,
@@ -11,21 +11,22 @@ export function FavoriteButton({
   name: string;
 }) {
   const [saved, setSaved] = useState(false);
+
   useEffect(() => {
-    const ids = JSON.parse(
-      window.localStorage.getItem(STORAGE_KEY) ?? "[]",
-    ) as string[];
-    setSaved(ids.includes(outletId));
+    let active = true;
+    wishlistStore.has(outletId).then((value) => {
+      if (active) setSaved(value);
+    });
+    return () => {
+      active = false;
+    };
   }, [outletId]);
-  function toggle() {
-    const ids = new Set(
-      JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]") as string[],
-    );
-    if (ids.has(outletId)) ids.delete(outletId);
-    else ids.add(outletId);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
-    setSaved(ids.has(outletId));
+
+  async function toggle() {
+    const next = await wishlistStore.toggle(outletId);
+    setSaved(next);
   }
+
   return (
     <button
       type="button"
