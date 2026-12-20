@@ -152,6 +152,7 @@ export class PostgresAvailabilityService implements AvailabilityService {
         WHERE c.slug = ${input.city} AND o.status = 'LIVE'
           ${outletFilter}
           AND s."startsAt" >= ${from} AND s."startsAt" < ${to}
+          AND s."isBlocked" = false AND s."isStopSell" = false
           AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
           AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
           AND NOT EXISTS (SELECT 1 FROM "BlockedDate" b WHERE b."outletId" = o.id AND b.date = ${dateStart})
@@ -208,6 +209,7 @@ export class PostgresAvailabilityService implements AvailabilityService {
       WHERE s."outletId" = ${input.outletId}
         AND o.status = 'LIVE'
         AND s."startsAt" >= ${effectiveFrom} AND s."startsAt" <= ${to}
+        AND s."isBlocked" = false AND s."isStopSell" = false
         AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND NOT EXISTS (
@@ -252,6 +254,7 @@ export class PostgresAvailabilityService implements AvailabilityService {
         AND s."startsAt" >= ${cutoffFloor}
         AND s."startsAt" <= ${windowEnd}
         AND NOT (s."startsAt" >= ${excludeStart} AND s."startsAt" < ${excludeEnd})
+        AND s."isBlocked" = false AND s."isStopSell" = false
         AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND NOT EXISTS (
@@ -376,6 +379,7 @@ export class PostgresSearchService implements SearchService {
       SELECT 1 FROM "SlotInventory" av WHERE av."outletId"=o.id
       AND av."startsAt">=${localIstToUtc(input.date, input.time ?? "00:00")}
       AND av."startsAt"<${input.time ? new Date(localIstToUtc(input.date, input.time).getTime() + 2 * 60 * 60_000) : localIstToUtc(input.date, "23:59")}
+      AND av."isBlocked"=false AND av."isStopSell"=false
       AND av."onlineCap"-av."heldCovers"-av."bookedCovers">=${input.partySize}
       AND av."totalCovers"+av."overbookingTolerance"-av."heldCovers"-av."bookedCovers">=${input.partySize}
       AND NOT EXISTS (SELECT 1 FROM "BlockedDate" b WHERE b."outletId"=o.id AND b.date=${dateStart})

@@ -58,6 +58,9 @@ export async function pruneExpiredSlotInventory(
           SELECT 1 FROM "Booking" b WHERE b."inventoryId" = s.id
         )
         AND NOT EXISTS (
+          SELECT 1 FROM "SlotHold" sh WHERE sh."inventoryId" = s.id
+        )
+        AND NOT EXISTS (
           SELECT 1
           FROM "BookingEvent" be
           JOIN "Booking" b2 ON b2.id = be."bookingId"
@@ -85,6 +88,9 @@ export async function pruneExpiredSlotInventory(
           AND s."bookedCovers" = 0
           AND NOT EXISTS (
             SELECT 1 FROM "Booking" b WHERE b."inventoryId" = s.id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM "SlotHold" sh WHERE sh."inventoryId" = s.id
           )
           AND NOT EXISTS (
             SELECT 1

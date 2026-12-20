@@ -67,6 +67,8 @@ export async function loadRestaurantPageData(input: {
       where: {
         outletId: outlet.id,
         mode: "INSTANT",
+        isBlocked: false,
+        isStopSell: false,
         startsAt: { gte: now },
       },
     }),
