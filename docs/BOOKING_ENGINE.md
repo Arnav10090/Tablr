@@ -1,6 +1,6 @@
 # Tablr Booking Engine Design (M4)
 
-> **Status:** Amended design (Part A complete) — M4.1 schema/core implementation in progress; M4.2–M4.7 pending review.  
+> **Status:** Amended design (Part A complete) — M4.1, M4.1b hardening, and M4.2 reservation primitives/benchmark complete; M4.3–M4.7 pending review.  
 > **Scope:** Covers PRD P0 booking engine requirements (`BK-01` through `BK-12`, `MNG-02`–`MNG-04`, `PAY-04`–`PAY-07`, `PTR-05`, `PTR-07`, `ADM-03`, `PRD §11.1–11.3`, `§13`, `§14.2`, `§14.4`). Omits P1 (`BK-13`, `BK-15`) and P2 (waitlist, table-level booking, corporate invoicing `BK-14`).  
 > **Precedence:** `docs/PRD.md` wins on any conflict unless an explicit deviation is recorded in `docs/DECISIONS.md` (currently: `PENDING_PARTNER → CANCELLED_BY_DINER` vs PRD §14.2, and login-before-hold vs `ACC-03`). All monetary values are integer paise; all stored instants are UTC (`TIMESTAMP(3)` convention — see §1.5 & §12); all user-facing times render in `Asia/Kolkata` (IST).
 
@@ -332,7 +332,7 @@ Production uses **PgBouncer in transaction-pooling mode** (`docs/PERF.md`, `docs
 
 - **PgBouncer configuration:** `pool_mode = transaction`, `default_pool_size` sized to DB vCPUs (e.g., 20–40 rather than scaling linearly with web pods), `max_client_conn` sized to replica fleet, and Prisma `DATABASE_URL` configured with `pgbouncer=true` (disables server-side prepared statements that break across pooled backends) plus a bounded per-pod `connection_limit` (e.g., `5`).
 - **Prisma interactive transaction timeouts:** pass `{ maxWait: 2000, timeout: 5000 }` to every `db.$transaction(async (tx) => ..., { maxWait: 2000, timeout: 5000 })` call so queued waiters fail fast instead of stalling Node workers and holding client connections.
-- **Session-safe DB timeouts:** **never** use session-level `SET`. Every booking transaction opens with `SET LOCAL`:
+- **Session-safe DB timeouts:** **never** use session-level `SET`. Every booking transaction opens with `SET LOCAL` (implemented in `packages/booking-engine/src/tx.ts` as separate statements for driver uniformity; PgBouncer test runs in `ci:local` via `PGBOUNCER_DATABASE_URL` and skips only when unset in hosted CI):
 
 ```sql
 BEGIN;
@@ -1127,9 +1127,10 @@ Also run **read-side probe** simultaneously (`pg_stat_activity` 10 ms sampler) a
 ### 15.2 Pass criteria
 
 1. **Direct apples-to-apples (50 workers × 5 rows, counter-only):** throughput `>= 1,208.2 txn/s` (expected higher by eliminating 1 round-trip per txn), p95 `<= 110.81 ms`, `0` deadlocks, `0` errors, HOT ratio `>= 95%`.
-2. **Full-tx realistic (50 workers × 50 rows):** throughput `>= 200 txn/s` (PRD §13 planning peak), p95 `<= 300 ms` (well under `800 ms` booking write SLA), `0` deadlocks, `0` invariant drift after run.
-3. **200 workers × 50 rows (full-tx, pooled):** p95 `<= 800 ms` (PRD §13), `55P03` rate `< 1%`, `0` deadlocks, `0` invariant drift.
-4. **Extreme hotspot (200 workers × 1 row):** **zero** deadlocks, **zero** double-bookings/drift, graceful bounded latency/503 shedding via `lock_timeout = 2000ms` (never unbounded queue collapse!).
+   - _M4.2 result (target unchanged):_ **MISS** on throughput/p95 (`1,021.5 txn/s`, `p95 136.14 ms`), PASS on deadlocks/errors/HOT (`0`, `0`, `96.5%`). Caused by 3 extra `SET LOCAL` round-trips (`+269 txn/s` when batched) plus `Outlet`/`BlockedDate`/`updatedAt` predicates (`+512 txn/s` when bare). See `docs/PERF.md`.
+2. **Full-tx realistic (50 workers × 50 rows):** throughput `>= 200 txn/s` (PRD §13 planning peak), p95 `<= 300 ms` (well under `800 ms` booking write SLA), `0` deadlocks, `0` invariant drift after run. _M4.2 result:_ **PASS** (`713.2 txn/s`, `p95 137.22 ms`, `0` deadlocks/drift).
+3. **200 workers × 50 rows (full-tx, pooled):** p95 `<= 800 ms` (PRD §13), `55P03` rate `< 1%`, `0` deadlocks, `0` invariant drift. _M4.2 result (PgBouncer `pool=25`):_ **PASS** (`p95 370.00 ms`, `55P03 = 0%`, `0` deadlocks/drift).
+4. **Extreme hotspot (200 workers × 1 row):** **zero** deadlocks, **zero** double-bookings/drift, graceful bounded latency/503 shedding via `lock_timeout = 2000ms` (never unbounded queue collapse!). _M4.2 result (PgBouncer `pool=25`):_ **PASS** (`0` deadlocks/drift/errors, `max 2,189.50 ms`).
 5. Any miss on single-laptop Docker hardware is reported honestly in `docs/PERF.md` with bottlenecks isolated (DB CPU vs pool wait vs row-lock wait), never weakened or skipped.
 
 ---

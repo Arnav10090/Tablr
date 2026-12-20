@@ -131,6 +131,65 @@ Note: once a `fillfactor = 100` table already had free space left by prior updat
 
 See `docs/DECISIONS.md` for M4 booking-engine implications (`lock_timeout`, deterministic lock ordering, zero external I/O inside `FOR UPDATE` transactions).
 
+## M4.2 conditional-update contention benchmark (`tablr_scale`, `fillfactor = 75`)
+
+Extended `packages/db/prisma/bench-slot-inventory.ts` with mode `conditional-update`, guarded to refuse any database other than `tablr_scale` or `*_bench`. Target rows' capacities are raised temporarily for the run (so every transaction performs a real `UPDATE` instead of returning `null` at cover 28) and restored with counters zeroed in `finally`. Full-transaction runs insert `Booking` (`HELD`), `SlotHold` (`ACTIVE`), and `BookingEvent` (`TRANSITION`, `bookingVersion = 1`) in the same transaction (triggering all M4.1b `BEFORE`/`DEFERRABLE` triggers) and clean booking tables via statement-level `TRUNCATE` (dropping/re-adding `Review_bookingId_fkey` inside the same transaction after verifying 0 reviews link to bookings, preserving all 12,000 seeded reviews).
+
+### 1. Driver comparison & baseline comparison (`50 workers × 40 txns × 5 hot rows`, `counter-only`)
+
+| Run                                                    | Throughput          | p50 / p95 / p99 / max                 | `poolWait` p95 | `txWork` p95 | Waiters (avg / max) | HOT %   | `55P03` / `40P01` / err | Drift   |
+| ------------------------------------------------------ | ------------------- | ------------------------------------- | -------------- | ------------ | ------------------- | ------- | ----------------------- | ------- |
+| Prior baseline (`SELECT ... FOR UPDATE`, bare, no SET) | **`1,208.2 txn/s`** | `22.31 / 110.81 / 146.94 / 223.00 ms` | n/a            | n/a          | `37.0 / 45`         | `96.3%` | `0 / 0 / 0`             | n/a     |
+| M4.2 `conditional-update` (`pg`, `pool=52`)            | `1,021.5 txn/s`     | `26.94 / 136.14 / 296.77 / 483.40 ms` | `0.04 ms`      | `117.54 ms`  | `29.2 / 43`         | `96.5%` | `0 / 0 / 0`             | `0 / 0` |
+| M4.2 `conditional-update` (`prisma`, `pool=52`)        | `1,055.6 txn/s`     | `25.41 / 140.91 / 303.80 / 435.50 ms` | n/a            | `111.83 ms`  | `27.7 / 41`         | `96.9%` | `0 / 0 / 0`             | `0 / 0` |
+
+**Where the time went vs baseline (diagnostic isolation, `50 × 5`, `pg`, `pool=52`):**
+
+| Variant                                                                     | Round-trips/tx | Throughput          | p50        | p95            | p99         |
+| --------------------------------------------------------------------------- | -------------: | ------------------- | ---------- | -------------- | ----------- |
+| `BEGIN` + 3× separate `SET LOCAL` + full `reserveCovers` + `COMMIT`         |              6 | `1,083.3 txn/s`     | `10.59 ms` | `188.13 ms`    | `375.14 ms` |
+| Batched `BEGIN; SET LOCAL ...;` + full `reserveCovers` + `COMMIT`           |              3 | `1,351.9 txn/s`     | `6.34 ms`  | `167.87 ms`    | `403.12 ms` |
+| Batched `BEGIN; SET LOCAL ...;` + bare `UPDATE` (no `Outlet`/`BlockedDate`) |              3 | **`1,864.2 txn/s`** | `9.38 ms`  | **`93.42 ms`** | `183.31 ms` |
+| Baseline `SELECT ... FOR UPDATE` + bare `UPDATE` (no `SET LOCAL`)           |              4 | `1,542.9 txn/s`     | `12.28 ms` | `111.54 ms`    | `193.94 ms` |
+
+Pool wait was negligible (`0.04 ms` p95). The `−15.5%` throughput / `+25.3 ms` p95 gap vs the earlier bare baseline comes entirely from **3 extra `SET LOCAL` round-trips** (`~269 txn/s`) plus the **`Outlet` `EXISTS` / `BlockedDate` `NOT EXISTS` / `updatedAt`** work inside `reserveCovers` (`~512 txn/s`). With equivalent SQL work, single conditional `UPDATE` beats `SELECT ... FOR UPDATE` by **`+20.8%` throughput and `−16.2%` p95**.
+
+**Driver recommendation:** `pg` and Prisma (`$transaction` + `$queryRawUnsafe`) were within ~3–4% under 50-worker row-lock contention with ample pool size (`pool=52`) and a 1-row result (unlike discovery profiling where 200 concurrent queries queued on a ~25-connection Prisma pool). We still recommend **`pg` via `SqlPool`** for the booking write path — lower tail latency (`p95 136.14 vs 140.91 ms`), direct SQLSTATE properties (`err.code`), explicit `poolWaitMs` instrumentation, clean `PgBouncer` transaction-pooling behavior, and zero driver dependency in `@tablr/booking-engine`. See `docs/DECISIONS.md`.
+
+### 2. Full contention matrix (`pg` driver, `tablr_scale`, `fillfactor = 75`)
+
+| Run                                        | Shape        | Mode / pool               | Throughput        | p50 / p95 / p99 / max                            | `poolWait` p95 | `txWork` p95  | Waiters (avg / max) | HOT %   | `55P03` / `40P01` / err | Drift   |
+| ------------------------------------------ | ------------ | ------------------------- | ----------------- | ------------------------------------------------ | -------------- | ------------- | ------------------- | ------- | ----------------------- | ------- |
+| `50 × 1` (2,000 txns)                      | counter-only | direct (`pool=52`)        | `405.9 txn/s`     | `71.43 / 365.79 / 528.87 / 1,206.57 ms`          | `0.04 ms`      | `351.17 ms`   | `36.2 / 49`         | `98.2%` | `0 / 0 / 0`             | `0 / 0` |
+| `50 × 5` (2,000 txns)                      | counter-only | direct (`pool=52`)        | `1,021.5 txn/s`   | `26.94 / 136.14 / 296.77 / 483.40 ms`            | `0.04 ms`      | `117.54 ms`   | `29.2 / 43`         | `96.5%` | `0 / 0 / 0`             | `0 / 0` |
+| `50 × 50` (2,000 txns)                     | counter-only | direct (`pool=52`)        | `742.8 txn/s`     | `48.27 / 118.28 / 507.34 / 771.19 ms`            | `0.04 ms`      | `73.82 ms`    | `4.9 / 16`          | `100%`  | `0 / 0 / 0`             | `0 / 0` |
+| `50 × 1` (2,000 txns)                      | full         | direct (`pool=52`)        | `217.2 txn/s`     | `129.69 / 665.35 / 1,118.31 / 1,841.05 ms`       | `0.06 ms`      | `646.25 ms`   | `42.4 / 49`         | `98.2%` | `0 / 0 / 0`             | `0 / 0` |
+| `50 × 5` (2,000 txns)                      | full         | direct (`pool=52`)        | `539.5 txn/s`     | `35.39 / 317.56 / 549.82 / 1,736.57 ms`          | `0.05 ms`      | `276.15 ms`   | `33.9 / 45`         | `96.3%` | `0 / 0 / 0`             | `0 / 0` |
+| **`50 × 50` (2,000 txns)**                 | **full**     | **direct (`pool=52`)**    | **`713.2 txn/s`** | **`53.85 / 137.22 / 477.54 / 570.44 ms`**        | `0.04 ms`      | `113.27 ms`   | `11.8 / 20`         | `98.9%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 1` (4,000 txns)                     | counter-only | direct (`pool=80`)        | `385.5 txn/s`     | `421.85 / 959.51 / 1,369.15 / 2,365.69 ms`       | `339.56 ms`    | `639.15 ms`   | `55.7 / 79`         | `98.0%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 5` (4,000 txns)                     | counter-only | direct (`pool=80`)        | `903.1 txn/s`     | `151.21 / 525.63 / 909.86 / 1,984.04 ms`         | `172.86 ms`    | `339.07 ms`   | `52.4 / 75`         | `96.5%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 50` (4,000 txns)                    | counter-only | direct (`pool=80`)        | `1,262.6 txn/s`   | `134.35 / 300.09 / 451.06 / 680.12 ms`           | `211.18 ms`    | `82.10 ms`    | `17.5 / 40`         | `99.1%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 1` (4,000 txns)                     | counter-only | PgBouncer (`pool=25`)     | `250.9 txn/s`     | `716.99 / 1,111.35 / 1,626.65 / 2,162.12 ms`     | `0.51 ms`      | `261.69 ms`   | `21.3 / 24`         | `97.8%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 5` (4,000 txns)                     | counter-only | PgBouncer (`pool=25`)     | `551.6 txn/s`     | `311.03 / 792.04 / 1,014.65 / 1,296.95 ms`       | `0.31 ms`      | `86.23 ms`    | `14.1 / 20`         | `97.7%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 50` (4,000 txns)                    | counter-only | PgBouncer (`pool=25`)     | `871.9 txn/s`     | `183.81 / 363.64 / 912.01 / 950.33 ms`           | `0.30 ms`      | `16.28 ms`    | `0.8 / 5`           | `99.9%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 1` (4,000 txns, PgBouncer stopped)  | full         | direct (`pool=80`)        | `193.0 txn/s`     | `857.77 / 1,873.05 / 2,626.17 / 3,578.03 ms`     | `746.51 ms`    | `1,248.77 ms` | `69.9 / 79`         | `98.1%` | `0 / 0 / 2*`            | `0 / 0` |
+| `200 × 5` (4,000 txns, PgBouncer stopped)  | full         | direct (`pool=80`)        | `512.9 txn/s`     | `302.44 / 770.64 / 1,072.03 / 2,073.43 ms`       | `299.13 ms`    | `485.63 ms`   | `64.8 / 75`         | `96.6%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 50` (4,000 txns, PgBouncer stopped) | full         | direct (`pool=80`)        | `715.5 txn/s`     | `247.56 / 473.95 / 755.27 / 1,137.62 ms`         | `204.27 ms`    | `186.30 ms`   | `25.8 / 58`         | `97.0%` | `0 / 0 / 0`             | `0 / 0` |
+| **`200 × 1` (4,000 txns)**                 | **full**     | **PgBouncer (`pool=25`)** | **`203.4 txn/s`** | **`914.46 / 1,288.84 / 1,796.73 / 2,189.50 ms`** | `0.22 ms`      | `331.34 ms`   | `22.2 / 24`         | `97.6%` | `0 / 0 / 0`             | `0 / 0` |
+| `200 × 5` (4,000 txns)                     | full         | PgBouncer (`pool=25`)     | `501.2 txn/s`     | `351.98 / 789.74 / 1,071.74 / 1,210.45 ms`       | `0.21 ms`      | `109.52 ms`   | `15.1 / 20`         | `97.8%` | `0 / 0 / 0`             | `0 / 0` |
+| **`200 × 50` (4,000 txns)**                | **full**     | **PgBouncer (`pool=25`)** | **`660.3 txn/s`** | **`261.16 / 370.00 / 1,039.30 / 1,126.79 ms`**   | `0.24 ms`      | `41.53 ms`    | `1.3 / 6`           | `99.8%` | `0 / 0 / 0`             | `0 / 0` |
+
+_\*2 `statement_timeout` errors (`57014`) on direct `200 × 1` full (`txWork max = 3,000.96 ms`). Also, in the first pass while PgBouncer was still holding ~25 idle pooled backends open, direct `pool=80` exceeded Postgres `max_connections = 100` and hit `sorry, too many clients already` (`3,216` / `2,518` / `992` errors on `1` / `5` / `50` hot rows, with `0` drift and `0` deadlocks)._
+
+### 3. §15.2 pass criteria verdicts (targets unchanged)
+
+| Criterion                                        | Target                                                                  | Actual                                                           | Verdict                                                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 1. `50 × 5` counter-only vs baseline             | `>= 1,208.2 txn/s`, `p95 <= 110.81 ms`, `0` deadlocks/err, HOT `>= 95%` | `1,021.5 txn/s`, `p95 136.14 ms`, `0` deadlocks/err, HOT `96.5%` | **MISS** on throughput/p95 (round-trips + subqueries — see §1 above) |
+| 2. `50 × 50` full-tx                             | `>= 200 txn/s`, `p95 <= 300 ms`, `0` deadlocks, `0` drift               | `713.2 txn/s`, `p95 137.22 ms`, `0` deadlocks, `0` drift         | **PASS**                                                             |
+| 3. `200 × 50` full-tx (pooled, PgBouncer)        | `p95 <= 800 ms`, `55P03 < 1%`, `0` deadlocks, `0` drift                 | `p95 370.00 ms`, `55P03 0.0%`, `0` deadlocks, `0` drift          | **PASS**                                                             |
+| 4. `200 × 1` full-tx extreme hotspot (PgBouncer) | `0` deadlocks, `0` drift, graceful bounded latency                      | `0` deadlocks, `0` drift, `max 2,189.50 ms`, `0` errors          | **PASS**                                                             |
+
 ## Scale-seed schedule and bulk-insert note
 
 - `.github/workflows/scale-seed.yml` runs manually (`workflow_dispatch`) and weekly (`cron: "0 20 * * 6"`, Sunday 01:30 IST).
