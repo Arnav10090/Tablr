@@ -56,3 +56,54 @@ export {
   isValidBookingCode,
 } from "./booking-code.js";
 export type { RandomIntFn } from "./booking-code.js";
+export {
+  BookingDomainError,
+  CHECK_VIOLATION_SQLSTATE,
+  InvariantViolationError,
+  LockContentionError,
+  OutOfBookingWindowError,
+  OutletUnavailableError,
+  RETRYABLE_SQLSTATES,
+  SlotBlockedError,
+  SlotFullError,
+  classifyDbError,
+  extractSqlState,
+  isRetryableConcurrencyError,
+  isRetryableSqlState,
+} from "./errors.js";
+export type { DbErrorClassification } from "./errors.js";
+export {
+  DEFAULT_BACKOFF_MAX_MS,
+  DEFAULT_BACKOFF_MIN_MS,
+  DEFAULT_IDLE_IN_TX_TIMEOUT_MS,
+  DEFAULT_LOCK_TIMEOUT_MS,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_STATEMENT_TIMEOUT_MS,
+  DEFAULT_WALL_BUDGET_MS,
+  computeRetryBackoffMs,
+  withBookingTransaction,
+} from "./tx.js";
+export type {
+  BookingTransactionOptions,
+  PooledSqlClient,
+  RetryClock,
+  RetryInfo,
+  SqlClient,
+  SqlPool,
+  SqlResult,
+} from "./tx.js";
+export { LOCK_TIER, lockSlotsInOrder } from "./locks.js";
+export type { LockTier, LockedSlotRow } from "./locks.js";
+export {
+  adjustBooked,
+  confirmHeldToBooked,
+  diagnoseReservationFailure,
+  releaseBooked,
+  releaseHeld,
+  reserveCovers,
+} from "./reservation.js";
+export type {
+  ReservationFailureReason,
+  ReservedSlot,
+  SlotCounters,
+} from "./reservation.js";
