@@ -284,4 +284,57 @@ describe("M1 database integrity and seed", () => {
     });
     expect(await queryLiveSlots(2)).toEqual([]);
   });
+
+  it("filters and sorts distance in SQL with stable tie-broken pagination", async () => {
+    const citySlug = "nagpur";
+    const refLat = 21.1458;
+    const refLon = 79.0882;
+    const maxKm = 15;
+
+    async function fetchPage(offset: number, limit: number) {
+      return db.$queryRaw<{ id: string; distanceKmRaw: number }[]>`
+        SELECT o.id,
+          (6371 * 2 * asin(sqrt(least(1.0,
+            power(sin(radians((o.latitude::float8 - ${refLat}) / 2)), 2) +
+            cos(radians(${refLat})) * cos(radians(o.latitude::float8)) *
+            power(sin(radians((o.longitude::float8 - ${refLon}) / 2)), 2)
+          )))) AS "distanceKmRaw"
+        FROM "Outlet" o
+        JOIN "City" c ON c.id = o."cityId"
+        WHERE c.slug = ${citySlug}
+          AND o.status = 'LIVE'
+          AND (6371 * 2 * asin(sqrt(least(1.0,
+            power(sin(radians((o.latitude::float8 - ${refLat}) / 2)), 2) +
+            cos(radians(${refLat})) * cos(radians(o.latitude::float8)) *
+            power(sin(radians((o.longitude::float8 - ${refLon}) / 2)), 2)
+          )))) <= ${maxKm}
+        ORDER BY "distanceKmRaw" ASC NULLS LAST, o.rating DESC, o.id ASC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+    }
+
+    const page1 = await fetchPage(0, 10);
+    const page2 = await fetchPage(10, 10);
+    const combined = await fetchPage(0, 20);
+
+    expect(page1.length).toBeGreaterThan(0);
+    expect([...page1, ...page2].map((r) => r.id)).toEqual(
+      combined.map((r) => r.id),
+    );
+    // Every returned row satisfies the SQL distance filter and is monotonically non-decreasing.
+    for (let i = 0; i < combined.length; i += 1) {
+      const current = combined[i];
+      const prev = i > 0 ? combined[i - 1] : undefined;
+      expect(current).toBeDefined();
+      if (!current) continue;
+      expect(current.distanceKmRaw).toBeLessThanOrEqual(maxKm);
+      if (prev) {
+        expect(current.distanceKmRaw).toBeGreaterThanOrEqual(
+          prev.distanceKmRaw,
+        );
+      }
+    }
+    // No duplicate IDs across paginated slices.
+    expect(new Set(combined.map((r) => r.id)).size).toBe(combined.length);
+  });
 });

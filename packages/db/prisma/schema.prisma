@@ -245,7 +245,6 @@ model SlotInventory {
   bookings             Booking[]
 
   @@unique([outletId, startsAt])
-  @@index([outletId, startsAt])
 }
 
 model BlockedDate {
