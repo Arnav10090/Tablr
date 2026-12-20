@@ -190,6 +190,28 @@ describe("SearchResultCache", () => {
     expect(payload).not.toContain("79.088156");
   });
 
+  it("bypasses Redis and coalescing when disabled", async () => {
+    const backend = new MemoryCacheBackend();
+    const cache = new SearchResultCache(backend, {
+      ttlSeconds: 20,
+      disabled: true,
+    });
+    let loads = 0;
+    const loader = async (): Promise<SearchPage> => {
+      loads += 1;
+      return { ...samplePage, total: loads };
+    };
+    const [r1, r2] = await Promise.all([
+      cache.getOrLoad(baseInput, loader),
+      cache.getOrLoad(baseInput, loader),
+    ]);
+    expect(r1.cacheStatus).toBe("BYPASS");
+    expect(r2.cacheStatus).toBe("BYPASS");
+    expect(loads).toBe(2);
+    expect(backend.getCalls).toBe(0);
+    expect(backend.setCalls).toBe(0);
+  });
+
   it("keeps live restaurant slot reads decoupled from SearchResultCache", async () => {
     const { availabilityService } =
       await import("../src/lib/discovery/services");

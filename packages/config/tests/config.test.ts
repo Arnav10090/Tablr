@@ -22,4 +22,18 @@ describe("validated configuration", () => {
     expect(flags.isEnabled("offers-v2")).toBe(true);
     expect(flags.isEnabled("unknown")).toBe(false);
   });
+  it("parses DISABLE_SEARCH_CACHE and INVENTORY_RETENTION_DAYS", () => {
+    const parsed = parseEnvironment({
+      DATABASE_URL: "postgresql://tablr:tablr@localhost:5432/tablr",
+      DISABLE_SEARCH_CACHE: "true",
+      INVENTORY_RETENTION_DAYS: "45",
+    });
+    expect(parsed.DISABLE_SEARCH_CACHE).toBe(true);
+    expect(parsed.INVENTORY_RETENTION_DAYS).toBe(45);
+    const defaults = parseEnvironment({
+      DATABASE_URL: "postgresql://tablr:tablr@localhost:5432/tablr",
+    });
+    expect(defaults.DISABLE_SEARCH_CACHE).toBe(false);
+    expect(defaults.INVENTORY_RETENTION_DAYS).toBe(30);
+  });
 });

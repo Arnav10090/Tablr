@@ -27,11 +27,12 @@ services:
       context: .
       dockerfile: perf/Dockerfile.web
     environment:
-      DATABASE_URL: postgresql://tablr:tablr@postgres:5432/tablr_scale?schema=public&connection_limit=15
+      DATABASE_URL: postgresql://tablr:tablr@postgres:5432/tablr_scale?schema=public&connection_limit=5
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_APP_URL: http://localhost:8080
       FEATURE_FLAGS: ""
       INVENTORY_WINDOW_DAYS: "30"
+      DISABLE_SEARCH_CACHE: "${DISABLE_SEARCH_CACHE:-false}"
     depends_on:
       postgres:
         condition: service_healthy

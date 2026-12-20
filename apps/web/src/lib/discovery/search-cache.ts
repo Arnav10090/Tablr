@@ -1,7 +1,10 @@
 import Redis from "ioredis";
 import { createHash } from "node:crypto";
+import { env } from "@tablr/config";
 import { roundCoordForSharing } from "./geo";
 import type { SearchInput, SearchPage } from "./services";
+
+export type CacheStatus = "HIT" | "COALESCED" | "MISS" | "BYPASS";
 
 export const MAX_LIST_STALENESS_SECONDS = 30;
 export const DEFAULT_SEARCH_CACHE_TTL_SECONDS = 20;
@@ -139,12 +142,13 @@ export class RedisCacheBackend implements CacheBackend {
 
 export class SearchResultCache {
   private readonly ttlSeconds: number;
+  private readonly disabled: boolean;
   private readonly inFlight = new Map<string, Promise<SearchPage>>();
   private readonly now: () => number;
 
   constructor(
     private readonly backend: CacheBackend | null,
-    options?: { ttlSeconds?: number; now?: () => number },
+    options?: { ttlSeconds?: number; now?: () => number; disabled?: boolean },
   ) {
     const requested = options?.ttlSeconds ?? DEFAULT_SEARCH_CACHE_TTL_SECONDS;
     // Enforce PRD BK-11: list-page availability may never be cached > 30s.
@@ -152,6 +156,7 @@ export class SearchResultCache {
       MAX_LIST_STALENESS_SECONDS,
       Math.max(1, Math.floor(requested)),
     );
+    this.disabled = options?.disabled ?? false;
     this.now = options?.now ?? (() => Date.now());
   }
 
@@ -159,10 +164,17 @@ export class SearchResultCache {
     return this.ttlSeconds;
   }
 
+  isDisabled(): boolean {
+    return this.disabled;
+  }
+
   async getOrLoad(
     input: SearchInput,
     loader: () => Promise<SearchPage>,
-  ): Promise<{ page: SearchPage; cacheStatus: "HIT" | "COALESCED" | "MISS" }> {
+  ): Promise<{ page: SearchPage; cacheStatus: CacheStatus }> {
+    if (this.disabled) {
+      return { page: await loader(), cacheStatus: "BYPASS" };
+    }
     const key = buildSearchCacheKey(input);
 
     if (this.backend) {
@@ -218,9 +230,11 @@ export class SearchResultCache {
 }
 
 export function createDefaultSearchCache(): SearchResultCache {
-  const redisUrl = process.env.REDIS_URL?.trim();
+  const disabled = env.DISABLE_SEARCH_CACHE;
+  const redisUrl = disabled ? "" : env.REDIS_URL?.trim();
   const backend = redisUrl ? new RedisCacheBackend(redisUrl) : null;
   return new SearchResultCache(backend, {
     ttlSeconds: DEFAULT_SEARCH_CACHE_TTL_SECONDS,
+    disabled,
   });
 }

@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { errorResponse } from "@/lib/api-error";
-import { SEARCH_CACHE_CONTROL } from "@/lib/discovery/search-cache";
-import { searchService } from "@/lib/discovery/services";
+import {
+  LIVE_INVENTORY_CACHE_CONTROL,
+  SEARCH_CACHE_CONTROL,
+} from "@/lib/discovery/search-cache";
+import { cachedSearchService } from "@/lib/discovery/services";
 
 const querySchema = z.object({
   q: z.string().trim().min(1).max(80),
@@ -23,15 +26,20 @@ export async function GET(request: Request): Promise<Response> {
         },
         { status: 400 },
       );
-    const results = await searchService.autocomplete(
-      parsed.data.city,
-      parsed.data.q,
-    );
+    const { results, cacheStatus } =
+      await cachedSearchService.autocompleteWithCacheStatus(
+        parsed.data.city,
+        parsed.data.q,
+      );
     return Response.json(
       { results },
       {
         headers: {
-          "Cache-Control": SEARCH_CACHE_CONTROL,
+          "Cache-Control":
+            cacheStatus === "BYPASS"
+              ? LIVE_INVENTORY_CACHE_CONTROL
+              : SEARCH_CACHE_CONTROL,
+          "X-Cache": cacheStatus,
         },
       },
     );

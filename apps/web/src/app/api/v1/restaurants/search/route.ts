@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { errorResponse } from "@/lib/api-error";
-import { SEARCH_CACHE_CONTROL } from "@/lib/discovery/search-cache";
+import {
+  LIVE_INVENTORY_CACHE_CONTROL,
+  SEARCH_CACHE_CONTROL,
+} from "@/lib/discovery/search-cache";
 import { cachedSearchService } from "@/lib/discovery/services";
 
 const querySchema = z.object({
@@ -55,7 +58,10 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json(page, {
       headers: {
         // Maximum 30s staleness (15s CDN s-maxage + 15s stale-while-revalidate) per BK-11.
-        "Cache-Control": SEARCH_CACHE_CONTROL,
+        "Cache-Control":
+          cacheStatus === "BYPASS"
+            ? LIVE_INVENTORY_CACHE_CONTROL
+            : SEARCH_CACHE_CONTROL,
         "X-Cache": cacheStatus,
       },
     });

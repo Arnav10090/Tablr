@@ -1,7 +1,9 @@
 import { Prisma, db } from "@tablr/db";
+import { env } from "@tablr/config";
 import { resolveSelectedPoint, roundCoordForSharing } from "./geo";
 import {
   createDefaultSearchCache,
+  type CacheStatus,
   type SearchResultCache,
 } from "./search-cache";
 
@@ -205,7 +207,7 @@ export class PostgresSearchService implements SearchService {
 
   async searchWithCacheStatus(
     input: SearchInput,
-  ): Promise<{ page: SearchPage; cacheStatus: "HIT" | "COALESCED" | "MISS" }> {
+  ): Promise<{ page: SearchPage; cacheStatus: CacheStatus }> {
     return this.cache.getOrLoad(input, () => this.searchUncached(input));
   }
 
@@ -297,26 +299,55 @@ export class PostgresSearchService implements SearchService {
                   ? Prisma.sql`listing.distance_km_raw ASC NULLS LAST, listing.rating DESC, listing.id ASC`
                   : Prisma.sql`listing.rating DESC, listing."ratingCount" DESC, listing.id ASC`
                 : Prisma.sql`listing.relevance DESC, listing.rating DESC, listing.id ASC`;
+    const offerSelect =
+      input.sort === "offer"
+        ? Prisma.sql`(SELECT f.title FROM "Offer" f WHERE f."outletId"=o.id AND f.active=true AND f."endsAt">now() ORDER BY f."percentOff" DESC NULLS LAST LIMIT 1) AS offer_title,`
+        : Prisma.sql`NULL::text AS offer_title,`;
+    const cuisineLateral = Prisma.sql`LEFT JOIN LATERAL (SELECT string_agg(cu.name, ', ' ORDER BY cu.name) AS names FROM "OutletCuisine" oc JOIN "Cuisine" cu ON cu.id=oc."cuisineId" WHERE oc."outletId"=o.id) cuisine_names ON true`;
     const baseQuery = Prisma.sql`
       WITH listing AS (
-        SELECT o.*, c.slug AS city_slug, p.url AS photo_url, cuisine_names.names AS cuisine_names,
-          (SELECT f.title FROM "Offer" f WHERE f."outletId"=o.id AND f.active=true AND f."endsAt">now() ORDER BY f."percentOff" DESC NULLS LAST LIMIT 1) AS offer_title,
-          CASE WHEN ${query} = '' THEN 0::real ELSE greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query}))) END AS relevance,
+        SELECT o.id, o.name, o.slug, o.locality, o."priceForTwoPaise", o.rating,
+          o.latitude, o.longitude, o."ratingCount",
+          ${offerSelect}
+          ${query ? Prisma.sql`greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query})))` : Prisma.sql`0::real`} AS relevance,
           ${distanceSelect}
         FROM "Outlet" o
         JOIN "City" c ON c.id=o."cityId"
-        LEFT JOIN LATERAL (SELECT url FROM "Photo" WHERE "outletId"=o.id ORDER BY "sortOrder" LIMIT 1) p ON true
-        LEFT JOIN LATERAL (SELECT string_agg(cu.name, ', ' ORDER BY cu.name) AS names FROM "OutletCuisine" oc JOIN "Cuisine" cu ON cu.id=oc."cuisineId" WHERE oc."outletId"=o.id) cuisine_names ON true
+        ${query ? cuisineLateral : Prisma.empty}
         WHERE c.slug=${input.city} AND o.status='LIVE'
         ${textSearch} ${cuisine} ${priceFilter} ${offer} ${rating} ${distance} ${amenities} ${availability}
+      ),
+      page AS (
+        SELECT listing.*, count(*) OVER()::int AS total
+        FROM listing
+        ORDER BY ${order}
+        LIMIT 20 OFFSET ${offset}
       )
-      SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating,
-        listing.latitude::float8 AS latitude, listing.longitude::float8 AS longitude,
-        CASE WHEN listing.distance_km_raw IS NULL THEN NULL ELSE round(listing.distance_km_raw::numeric, 1)::float END AS "distanceKm",
-        listing."ratingCount", coalesce(listing.photo_url,'/placeholders/dining.svg') AS photo,
-        string_to_array(coalesce(listing.cuisine_names,''), ', ') AS cuisines, listing.offer_title AS offer,
-        count(*) OVER()::int AS total
-      FROM listing ORDER BY ${order} LIMIT 20 OFFSET ${offset}`;
+      SELECT page.id, page.name, page.slug, page.locality, page."priceForTwoPaise", page.rating::float AS rating,
+        page.latitude::float8 AS latitude, page.longitude::float8 AS longitude,
+        CASE WHEN page.distance_km_raw IS NULL THEN NULL ELSE round(page.distance_km_raw::numeric, 1)::float END AS "distanceKm",
+        page."ratingCount", coalesce(p.url,'/placeholders/dining.svg') AS photo,
+        string_to_array(coalesce(cu_names.names,''), ', ') AS cuisines,
+        coalesce(page.offer_title, (SELECT f.title FROM "Offer" f WHERE f."outletId"=page.id AND f.active=true AND f."endsAt">now() ORDER BY f."percentOff" DESC NULLS LAST LIMIT 1)) AS offer,
+        page.total
+      FROM page
+      LEFT JOIN LATERAL (SELECT url FROM "Photo" WHERE "outletId"=page.id ORDER BY "sortOrder" LIMIT 1) p ON true
+      LEFT JOIN LATERAL (SELECT string_agg(cu.name, ', ' ORDER BY cu.name) AS names FROM "OutletCuisine" oc JOIN "Cuisine" cu ON cu.id=oc."cuisineId" WHERE oc."outletId"=page.id) cu_names ON true
+      ORDER BY ${
+        input.sort === "rating"
+          ? Prisma.sql`page.rating DESC, page."ratingCount" DESC, page.id ASC`
+          : input.sort === "price"
+            ? Prisma.sql`page."priceForTwoPaise" ASC, page.id ASC`
+            : input.sort === "popularity"
+              ? Prisma.sql`page."ratingCount" DESC, page.id ASC`
+              : input.sort === "offer"
+                ? Prisma.sql`page.offer_title DESC NULLS LAST, page.id ASC`
+                : input.sort === "distance"
+                  ? selectedPoint
+                    ? Prisma.sql`page.distance_km_raw ASC NULLS LAST, page.rating DESC, page.id ASC`
+                    : Prisma.sql`page.rating DESC, page."ratingCount" DESC, page.id ASC`
+                  : Prisma.sql`page.relevance DESC, page.rating DESC, page.id ASC`
+      }`;
     const rows = await db.$queryRaw<
       (Omit<RestaurantCard, "nextSlots" | "distanceLabel"> & {
         total: number;
@@ -355,13 +386,27 @@ export class PostgresSearchService implements SearchService {
     city: string,
     queryText: string,
   ): Promise<{ label: string; kind: string }[]> {
+    const { results } = await this.autocompleteWithCacheStatus(city, queryText);
+    return results;
+  }
+
+  async autocompleteWithCacheStatus(
+    city: string,
+    queryText: string,
+  ): Promise<{
+    results: { label: string; kind: string }[];
+    cacheStatus: CacheStatus;
+  }> {
     const query = normalizedQuery(queryText);
-    if (!query) return [];
+    if (!query) return { results: [], cacheStatus: "MISS" };
+    const cacheDisabled = this.cache.isDisabled() || env.DISABLE_SEARCH_CACHE;
     const cacheKey = `${city.toLowerCase()}:${query}`;
     const now = Date.now();
-    const cached = autocompleteCache.get(cacheKey);
-    if (cached && cached.expiresAt > now) {
-      return cached.value;
+    if (!cacheDisabled) {
+      const cached = autocompleteCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return { results: cached.value, cacheStatus: "HIT" };
+      }
     }
     const results = await db.$queryRaw<{ label: string; kind: string }[]>(
       Prisma.sql`
@@ -387,6 +432,9 @@ export class PostgresSearchService implements SearchService {
        AND (lower(cl.title) % lower(${query}) OR cl.title ILIKE ${`%${query}%`}) ORDER BY score DESC LIMIT 4)
       ORDER BY score DESC LIMIT 8`,
     );
+    if (cacheDisabled) {
+      return { results, cacheStatus: "BYPASS" };
+    }
     if (autocompleteCache.size >= AUTOCOMPLETE_CACHE_MAX) {
       const oldestKey = autocompleteCache.keys().next().value;
       if (oldestKey !== undefined) autocompleteCache.delete(oldestKey);
@@ -395,7 +443,7 @@ export class PostgresSearchService implements SearchService {
       expiresAt: now + AUTOCOMPLETE_CACHE_TTL_MS,
       value: results,
     });
-    return results;
+    return { results, cacheStatus: "MISS" };
   }
 }
 

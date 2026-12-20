@@ -5,6 +5,16 @@ export const envSchema = z.object({
   REDIS_URL: z.string().url().optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
   FEATURE_FLAGS: z.string().default(""),
+  DISABLE_SEARCH_CACHE: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
+  INVENTORY_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(3650)
+    .default(30),
 });
 
 export function parseEnvironment(values: Record<string, string | undefined>) {
@@ -25,6 +35,8 @@ export const env = parseEnvironment({
   REDIS_URL: process.env.REDIS_URL,
   NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   FEATURE_FLAGS: process.env.FEATURE_FLAGS,
+  DISABLE_SEARCH_CACHE: process.env.DISABLE_SEARCH_CACHE,
+  INVENTORY_RETENTION_DAYS: process.env.INVENTORY_RETENTION_DAYS,
 });
 
 export function createFeatureFlags(csv: string) {
