@@ -6,6 +6,7 @@ import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import globals from "globals";
+import { tablrPlugin } from "./scripts/eslint-rules/no-direct-booking-status-update.mjs";
 
 export default tseslint.config(
   {
@@ -27,6 +28,7 @@ export default tseslint.config(
       "jsx-a11y": jsxA11y,
       react,
       "react-hooks": reactHooks,
+      tablr: tablrPlugin,
     },
     settings: { react: { version: "detect" } },
     rules: {
@@ -35,7 +37,14 @@ export default tseslint.config(
       "import/no-unresolved": "off",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
+      "tablr/no-direct-booking-status-update": "error",
       ...jsxA11y.configs.recommended.rules,
+    },
+  },
+  {
+    files: ["packages/booking-engine/src/state-machine.ts"],
+    rules: {
+      "tablr/no-direct-booking-status-update": "off",
     },
   },
   {
