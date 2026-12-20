@@ -72,7 +72,8 @@ _\*Run executed before `p(99)` was added to `summaryTrendStats`._
 **`EXPLAIN (ANALYZE, BUFFERS)` on `tablr_scale` (Nagpur, dinner availability, no text query):**
 
 - Before: Planning `4.616 ms`, Execution **`10.080 ms`**, Buffers `shared hit=5,077 read=12` (`Photo` 500 loops / 1,500 hits; `OutletCuisine` 500 loops / 1,002 hits).
-- After: Planning `4.439 ms`, Execution **`5.056 ms`** (**−49.8%**), Buffers `shared hit=2,689` (**−47.0%**; `Photo` 20 loops / 60 hits; `OutletCuisine` 20 loops / 42 hits).
+- After (deferred laterals): Planning `4.439 ms`, Execution **`5.056 ms`** (**−49.8%**), Buffers `shared hit=2,689` (**−47.0%**; `Photo` 20 loops / 60 hits; `OutletCuisine` 20 loops / 42 hits).
+- After M4.1b (`AND NOT "isBlocked" AND NOT "isStopSell"` filter, `tablr_scale` after `ANALYZE "SlotInventory"`): cold first run post-DDL Planning `5.266 ms` / Execution `22.993 ms` (`shared hit=2,344 read=342`); warm re-runs Planning **`3.411–3.773 ms`**, Execution **`3.733–3.791 ms`**, Buffers **`shared hit=2,686`** (`SlotInventory_outletId_startsAt_key` 500 loops / 2,500 hits; `Photo` 20 loops / 60 hits; `OutletCuisine` 20 loops / 42 hits) — no regression.
 
 ### Cold-path `k6` before vs after (`MODE=diverse`, 5,500 queries, 100.0% `BYPASS`, 0.00% errors)
 

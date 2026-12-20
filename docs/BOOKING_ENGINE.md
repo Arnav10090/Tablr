@@ -30,7 +30,7 @@ Verified directly against `packages/db/prisma/schema.prisma`, all 11 SQL migrati
 1. **New tables:** `SlotHold`, `OutboxEvent`, `PaymentWebhookEvent`, `ReconciliationRun`, `ReconciliationMismatch`, `PartnerStrike` (minimal record for §11.3 / §12 honor rate).
 2. **Schema evolutions (new migrations only — never edit applied migrations):**
    - `SlotInventory`: add `isBlocked` (`BOOLEAN DEFAULT false`), `blockedReason` (`TEXT`), `isStopSell` (`BOOLEAN DEFAULT false`), `updatedAt` (`TIMESTAMP(3)`). Do **not** index mutable counter columns (`heldCovers`, `bookedCovers`, `updatedAt`) to preserve 100% HOT updates at `fillfactor = 75`.
-   - `Booking`: add `bookingCode` (`CHAR(8)` `UNIQUE`), `bookingKind` (`BookingKind` enum: `INSTANT_FREE`, `INSTANT_DEPOSIT`, `REQUEST`, `PREPAID_VOUCHER`), `offerId` (nullable FK), `turnMinutes` (`INT NOT NULL`), `depositPaise` (`INT NOT NULL DEFAULT 0`), `prepaidAmountPaise` (`INT NOT NULL DEFAULT 0`), `freeCancelHours` (`INT NOT NULL DEFAULT 24`), `cancellationPolicySnapshot` (`TEXT NOT NULL`), `modificationCount` (`INT NOT NULL DEFAULT 0`, `CHECK BETWEEN 0 AND 2`), `specialRequestTags` (`TEXT[] NOT NULL DEFAULT '{}'`), `CHECK (specialRequests IS NULL OR char_length(specialRequests) <= 200)`, `qrTokenHash` (`TEXT`), `holdExpiresAt` (`TIMESTAMP(3)`), `partnerDeadlineAt` (`TIMESTAMP(3)`), `parentBookingId` (nullable self-FK for late-capture rebooks), `updatedAt`, lifecycle timestamps (`confirmedAt`, `cancelledAt`, `checkedInAt`, `seatedAt`, `completedAt`, `noShowAt`, `declinedAt`, `expiredAt`).
+   - `Booking`: add `bookingCode` (`CHAR(8)` `NOT NULL UNIQUE`), `bookingKind` (`BookingKind` enum: `INSTANT_FREE`, `INSTANT_DEPOSIT`, `REQUEST`, `PREPAID_VOUCHER`), `offerId` (nullable FK), `turnMinutes` (`INT NOT NULL`), `depositPaise` (`INT NOT NULL DEFAULT 0`), `prepaidAmountPaise` (`INT NOT NULL DEFAULT 0`), `freeCancelHours` (`INT NOT NULL`), `cancellationPolicySnapshot` (`TEXT NOT NULL`), `modificationCount` (`INT NOT NULL DEFAULT 0`, `CHECK BETWEEN 0 AND 2`), `specialRequestTags` (`TEXT[] NOT NULL DEFAULT '{}'`), `CHECK (specialRequests IS NULL OR char_length(specialRequests) <= 200)`, `qrTokenHash` (`TEXT`), `parentBookingId` (nullable self-FK for late-capture rebooks), `updatedAt`, lifecycle timestamps (`confirmedAt`, `cancelledAt`, `checkedInAt`, `seatedAt`, `completedAt`, `noShowAt`, `declinedAt`, `expiredAt`). **Note:** `holdExpiresAt` and `partnerDeadlineAt` were removed in M4.1b (`20261221040000`) — `SlotHold.expiresAt` is the sole source of truth for hold expiry and partner-approval SLA deadlines.
    - `BookingEvent`: add `eventType` (`BookingEventType`: `TRANSITION`, `MODIFIED`, `HOLD_EXTENDED`, `NOTE`), `actorRole` (`ActorRole`: `DINER`, `PARTNER`, `ADMIN`, `SYSTEM`, `PAYMENT_WEBHOOK`), `bookingVersion` (`INT NOT NULL`), `correlationId` (`TEXT`), `metadata` (`JSONB` — strictly PII-free). Change FK `bookingId` from `ON DELETE CASCADE` to `ON DELETE RESTRICT` so booking deletion can never collide with or bypass the append-only trigger.
    - `IdempotencyKey`: replace global PK `(key)` with composite PK `(userId, endpoint, key)` (or synthetic `id` PK + `UNIQUE (userId, endpoint, key)` — composite PK recommended below); add `status` (`IdempotencyStatus`: `IN_PROGRESS`, `COMPLETED`, `FAILED_RETRYABLE`), `statusCode` (`INT`), `resourceId` (`TEXT`), `leaseExpiresAt` (`TIMESTAMP(3)`), `updatedAt`.
    - `Payment`: add `currency` (`TEXT NOT NULL DEFAULT 'INR'`, `CHECK ("currency" = 'INR')` — verified `NOT VALID` then `VALIDATE`), `gateway` (`TEXT`), `purpose` (`DEPOSIT` \| `PREPAID_VOUCHER`), `gatewayOrderId` (`TEXT UNIQUE`), `gatewayPaymentId` (`TEXT UNIQUE`), `method` (`TEXT`), `refundedPaise` (`INT NOT NULL DEFAULT 0 CHECK >= 0 AND refundedPaise <= amountPaise`), `taxPaise` (`INT NOT NULL DEFAULT 0 CHECK >= 0`), `rebookedBookingId` (nullable FK), `capturedAt`, `failedAt`, `failureCode`, `updatedAt`; change FK `bookingId` to `ON DELETE RESTRICT`; add partial unique index `ON "Payment"("bookingId") WHERE "status" IN ('CREATED', 'PENDING')`; add `PARTIALLY_REFUNDED` to `PaymentStatus` in its own standalone migration file because Postgres restricts using a newly added enum value in the same transaction.
@@ -377,7 +377,7 @@ All responses follow `apps/web/src/lib/api-error.ts` (`{ error: { code, message,
 
 ### 3.1 Single state-machine module
 
-All transitions pass through `packages/booking-engine/src/state-machine.ts`. Direct `db.booking.update({ data: { status: ... } })` outside this module is forbidden (enforce with an ESLint `no-restricted-syntax` rule in M4!).
+All transitions pass through `packages/booking-engine/src/state-machine.ts`. Direct `Booking.status` mutations outside this module are forbidden by the static ESLint rule `tablr/no-direct-booking-status-update` (a **lint aid** only — dynamic property names, variable indirection, or dynamically built SQL can bypass it) and enforced unconditionally at runtime by PostgreSQL triggers (`Booking_state_machine_guard`, `Booking_require_event_insert` / `Booking_require_event_update`, and `BookingEvent_booking_version_mutation_key`) added in M4.1b (`20261221040000`).
 
 Terminal states per PRD §14.2: `EXPIRED`, `FAILED`, `DECLINED`, `CANCELLED_BY_DINER`, `CANCELLED_BY_RESTAURANT`, `COMPLETED`, `NO_SHOW`. **No transition ever leaves a terminal state.** Disputes create separate adjustment/refund records (`AuditLog` / `Refund`), never status rewrites.
 
@@ -459,7 +459,7 @@ RETURNING "id", "status", "version";
 
 - **Without deposit:**
   1. `POST /v1/bookings/holds` → `HELD` (8 min).
-  2. Diner submits request → `POST /v1/bookings`: transitions `HELD → PENDING_PARTNER`, sets `SlotHold.kind = 'PARTNER_APPROVAL'`, `expiresAt = dbNow + interval '15 minutes'`, `maxExpiresAt = expiresAt`, `Booking.partnerDeadlineAt = expiresAt`, enqueues WhatsApp + dashboard alert to partner (`partner.request_new`).
+  2. Diner submits request → `POST /v1/bookings`: transitions `HELD → PENDING_PARTNER`, sets `SlotHold.kind = 'PARTNER_APPROVAL'`, `expiresAt = dbNow + interval '15 minutes'`, `maxExpiresAt = expiresAt` (`SlotHold.expiresAt` is the sole deadline source of truth; `Booking.partnerDeadlineAt` was dropped in M4.1b), enqueues WhatsApp + dashboard alert to partner (`partner.request_new`).
   3. Partner accepts (`PATCH /v1/partner/bookings/{id}/status`, `action = 'ACCEPT'`) → `PENDING_PARTNER → CONFIRMED`, `SlotHold → CONSUMED`, `held -= n`, `booked += n`.
   4. Partner declines (`action = 'DECLINE'`, reason code) → `PENDING_PARTNER → DECLINED`, `SlotHold → RELEASED`, `held -= n`.
   5. No partner action within 15 min → sweeper/lazy-reclaim transitions `PENDING_PARTNER → EXPIRED` (`reasonCode = 'PARTNER_TIMEOUT'`), `held -= n`, notifies diner & partner.
@@ -531,8 +531,11 @@ ALTER TABLE "IdempotencyKey"
   ADD COLUMN "leaseExpiresAt" TIMESTAMP(3),
   ADD COLUMN "updatedAt"      TIMESTAMP(3) NOT NULL DEFAULT (timezone('UTC', now())::timestamp(3));
 
--- Step 2: Add new CHECK constraint NOT VALID, then VALIDATE in a separate statement
--- (VALIDATE takes SHARE UPDATE EXCLUSIVE instead of ACCESS EXCLUSIVE).
+-- Step 2: Add new CHECK constraint NOT VALID, then VALIDATE.
+-- IMPORTANT (M4.1b correction): running NOT VALID and VALIDATE CONSTRAINT inside
+-- the SAME migration transaction yields NO lock-time benefit because PostgreSQL
+-- holds locks until COMMIT. Acceptable pre-launch; after launch, split NOT VALID
+-- and VALIDATE into separate migrations and build indexes CONCURRENTLY outside a tx.
 ALTER TABLE "IdempotencyKey"
   ADD CONSTRAINT "IdempotencyKey_status_check"
     CHECK ("status" IN ('IN_PROGRESS', 'COMPLETED', 'FAILED_RETRYABLE')) NOT VALID;
@@ -551,8 +554,8 @@ Note on migration order across all M4.1 schema changes:
 
 1. Standalone enum migration (`ALTER TYPE "PaymentStatus" ADD VALUE IF NOT EXISTS 'PARTIALLY_REFUNDED';`) runs first so subsequent migrations can reference the new value safely.
 2. Every new `NOT NULL` column receives a `DEFAULT` (or an explicit backfill `UPDATE` before `SET NOT NULL`).
-3. New `CHECK` constraints on existing tables use `ADD CONSTRAINT ... CHECK (...) NOT VALID` followed by `VALIDATE CONSTRAINT ...`.
-4. FK changes (`BookingEvent`, `Payment` → `ON DELETE RESTRICT`) drop and re-add using `NOT VALID` followed by `VALIDATE CONSTRAINT`.
+3. New `CHECK` constraints on existing tables use `ADD CONSTRAINT ... CHECK (...) NOT VALID` followed by `VALIDATE CONSTRAINT ...` (acceptable together pre-launch; **must be split into separate migrations after launch**, because running both inside one migration transaction gives zero lock-time benefit — see `docs/DECISIONS.md`).
+4. FK changes (`BookingEvent`, `Payment` → `ON DELETE RESTRICT`) drop and re-add using `NOT VALID` followed by `VALIDATE CONSTRAINT` (same post-launch split rule applies).
 5. `IdempotencyKey` PK swap runs in the steps above (table is empty/tiny in dev/staging; use `CREATE UNIQUE INDEX CONCURRENTLY` outside a transaction when swapping on a populated production table).
 
 - `endpoint` is a normalized route template (e.g. `POST:/v1/bookings/holds`, `POST:/v1/bookings`, `POST:/v1/bookings/:id/modify`, `POST:/v1/bookings/:id/cancel`, `POST:/v1/payments/orders`), never raw IDs or query noise. For `:id` routes, the resolved target `bookingId` is included in the canonical `requestHash` so reusing the same key against a different booking ID returns `422 IDEMPOTENCY_CONFLICT`.
