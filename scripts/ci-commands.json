@@ -8,6 +8,7 @@
   "pnpm secret:scan",
   "pnpm test",
   "pnpm --filter @tablr/db exec prisma validate",
+  "pnpm check:schema-drift",
   "pnpm db:migrate:deploy",
   "pnpm db:seed",
   "pnpm db:seed",

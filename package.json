@@ -20,6 +20,8 @@
     "check:noop-scripts": "node scripts/check-noop-scripts.mjs",
     "check:js-budget": "node scripts/check-js-budget.mjs",
     "check:ci-parity": "node scripts/check-ci-parity.mjs",
+    "check:schema-drift": "node scripts/check-schema-drift.mjs",
+    "test:matrix": "node scripts/generate-test-matrix.mjs",
     "secret:scan": "node scripts/secret-scan.mjs",
     "ci:local": "node scripts/ci-local.mjs",
     "prepare": "husky"

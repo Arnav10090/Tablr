@@ -63,6 +63,7 @@ jobs:
       - run: pnpm secret:scan
       - run: pnpm test
       - run: pnpm --filter @tablr/db exec prisma validate
+      - run: pnpm check:schema-drift
       - run: pnpm db:migrate:deploy
       - run: pnpm db:seed
       - run: pnpm db:seed
