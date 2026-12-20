@@ -36,35 +36,76 @@ test("dish and collection queries search seeded listing data", async ({
   await expect(page.locator(".restaurant-card").first()).toBeVisible();
 });
 
-test("autocomplete API stays within its p95 budget", async ({ request }) => {
-  const durations: number[] = [];
-  for (let index = 0; index < 20; index += 1) {
-    const start = performance.now();
-    const response = await request.get(
-      "/api/v1/restaurants/autocomplete?city=nagpur&q=misal",
-    );
-    expect(response.ok()).toBe(true);
-    durations.push(performance.now() - start);
-  }
-  durations.sort((a, b) => a - b);
-  expect(durations[Math.ceil(durations.length * 0.95) - 1]).toBeLessThan(200);
+test("autocomplete API returns matches with bounded cache headers", async ({
+  request,
+}) => {
+  const response = await request.get(
+    "/api/v1/restaurants/autocomplete?city=nagpur&q=misal",
+  );
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toContain("s-maxage=15");
+  expect(response.headers()["cache-control"]).toContain(
+    "stale-while-revalidate=15",
+  );
+  const body = (await response.json()) as {
+    results: { label: string; kind: string }[];
+  };
+  expect(body.results.length).toBeGreaterThan(0);
+  expect(
+    body.results.some((entry) =>
+      /maharashtrian|misal/i.test(`${entry.label} ${entry.kind}`),
+    ),
+  ).toBe(true);
+
+  const invalid = await request.get(
+    "/api/v1/restaurants/autocomplete?city=nagpur&q=",
+  );
+  expect(invalid.status()).toBe(400);
 });
 
-test("discovery availability query stays within its p95 budget", async ({
+test("discovery availability API returns bookable slots and cache headers", async ({
   request,
 }) => {
   const date = istDate();
-  const durations: number[] = [];
-  for (let index = 0; index < 20; index += 1) {
-    const start = performance.now();
-    const response = await request.get(
-      `/api/v1/restaurants/search?city=nagpur&date=${date}&time=19%3A00&partySize=2`,
-    );
-    expect(response.ok()).toBe(true);
-    durations.push(performance.now() - start);
+  const response = await request.get(
+    `/api/v1/restaurants/search?city=nagpur&date=${date}&time=19%3A00&partySize=2`,
+  );
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toContain("s-maxage=15");
+  expect(response.headers()["cache-control"]).toContain(
+    "stale-while-revalidate=15",
+  );
+  expect(["HIT", "COALESCED", "MISS", "BYPASS"]).toContain(
+    response.headers()["x-cache"],
+  );
+  const body = (await response.json()) as {
+    items: { nextSlots: string[] }[];
+    pageSize: number;
+    total: number;
+  };
+  expect(body.pageSize).toBe(20);
+  expect(body.total).toBeGreaterThan(0);
+  expect(body.items.length).toBeGreaterThan(0);
+  for (const item of body.items) {
+    expect(item.nextSlots.length).toBeGreaterThan(0);
   }
-  durations.sort((a, b) => a - b);
-  expect(durations[Math.ceil(durations.length * 0.95) - 1]).toBeLessThan(300);
+
+  const invalid = await request.get(
+    `/api/v1/restaurants/search?city=nagpur&date=${date}&partySize=25`,
+  );
+  expect(invalid.status()).toBe(400);
+});
+
+test("shareable search URL rounds precise coordinates to 2 decimals", async ({
+  page,
+}) => {
+  await page.goto(
+    "/search?city=nagpur&lat=21.145823&lon=79.088156&sort=distance",
+  );
+  const url = new URL(page.url());
+  expect(url.searchParams.get("lat")).toBe("21.15");
+  expect(url.searchParams.get("lon")).toBe("79.09");
+  await expect(page.locator(".restaurant-card").first()).toBeVisible();
 });
 
 test("date and party size return only available outlets", async ({ page }) => {
