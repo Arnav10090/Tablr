@@ -13,27 +13,29 @@ This file records implemented milestones and verification output. M3 remains sto
 
 ## Latest local CI-equivalent command results
 
-| Command/check                    | Actual result                                                                                                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `pnpm install --frozen-lockfile` | Exit 0; lockfile up to date. pnpm noted ignored esbuild build scripts.                                              |
-| `pnpm typecheck`                 | Exit 0; config, UI, DB schema and web typechecks completed.                                                         |
-| `pnpm lint`                      | Exit 0; ESLint completed without findings.                                                                          |
-| `pnpm format:check`              | Exit 0; “All matched files use Prettier code style!”                                                                |
-| `pnpm check:noop-scripts`        | Exit 0; checked 5 package manifests, no placeholders.                                                               |
-| `pnpm audit --audit-level high`  | Exit 0; “No known vulnerabilities found”.                                                                           |
-| `pnpm secret:scan`               | Exit 0; full history equivalent scan passed before initial commit (0 tracked files then); rerun after commit below. |
-| `pnpm test`                      | Exit 0; 5 files, 13 tests passed.                                                                                   |
-| Prisma validate                  | Exit 0; schema valid (Prisma prints a config deprecation notice).                                                   |
-| `pnpm db:migrate:deploy`         | Exit 0; all 6 migrations applied to clean CI-local DB.                                                              |
-| `pnpm db:seed` twice             | Exit 0 both runs; each reported 3 cities and 60 fictional outlets.                                                  |
-| `pnpm test:integration`          | Exit 0; 1 file, 12 database tests passed.                                                                           |
-| `pnpm build`                     | Exit 0; 11 Next routes generated. Next warns about the optional Next ESLint plugin.                                 |
-| `pnpm playwright:install`        | Exit 0.                                                                                                             |
-| `pnpm e2e`                       | Exit 0; 8 Playwright tests passed, including axe on home/search/city.                                               |
-| `pnpm check:js-budget`           | Exit 0; 111,974 gzip bytes across 7 chunks against 174,080.                                                         |
-| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                                                            |
+| Command/check                    | Actual result                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------ |
+| `pnpm install --frozen-lockfile` | Exit 0; lockfile up to date. pnpm noted ignored esbuild build scripts.               |
+| `pnpm typecheck`                 | Exit 0; config, UI, DB schema and web typechecks completed.                          |
+| `pnpm lint`                      | Exit 0; ESLint completed without findings.                                           |
+| `pnpm format:check`              | Exit 0; “All matched files use Prettier code style!”                                 |
+| `pnpm check:noop-scripts`        | Exit 0; checked 5 package manifests, no placeholders.                                |
+| `pnpm audit --audit-level high`  | Exit 0; “No known vulnerabilities found”.                                            |
+| `pnpm secret:scan`               | Exit 0 after commits; 95 tracked files and full Git history checked with no matches. |
+| `pnpm test`                      | Exit 0; 5 files, 13 tests passed.                                                    |
+| Prisma validate                  | Exit 0; schema valid (Prisma prints a config deprecation notice).                    |
+| `pnpm db:migrate:deploy`         | Exit 0; all 6 migrations applied to clean CI-local DB.                               |
+| `pnpm db:seed` twice             | Exit 0 both runs; each reported 3 cities and 60 fictional outlets.                   |
+| `pnpm test:integration`          | Exit 0; 1 file, 12 database tests passed.                                            |
+| `pnpm build`                     | Exit 0; 11 Next routes generated. Next warns about the optional Next ESLint plugin.  |
+| `pnpm playwright:install`        | Exit 0.                                                                              |
+| `pnpm e2e`                       | Exit 0; 8 Playwright tests passed, including axe on home/search/city.                |
+| `pnpm check:js-budget`           | Exit 0; 111,974 gzip bytes across 7 chunks against 174,080.                          |
+| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                             |
 
 These ran locally against Docker PostgreSQL 16/Redis, using a clean isolated `tablr_ci_local` database. GitHub Actions itself has not run yet.
+
+The repository is on `main` with two conventional commits: `feat(discovery): harden foundation and add discovery` and `chore(repo): ignore generated TypeScript build state`. `.env` and `*.tsbuildinfo` are ignored. The committed full-history-equivalent secret scan passed. No Git remote is configured, so the GitHub Gitleaks action itself has not run yet.
 
 ## PRD requirement IDs
 
