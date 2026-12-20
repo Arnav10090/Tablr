@@ -1,0 +1,33 @@
+name: Scale Seed & Perf Check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 20 * * *" # Daily 01:30 IST
+
+jobs:
+  scale-seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tablr
+          POSTGRES_PASSWORD: tablr
+          POSTGRES_DB: tablr_scale
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tablr -d tablr_scale"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://tablr:tablr@localhost:5432/tablr_scale?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate:deploy
+      - run: pnpm db:seed:scale
