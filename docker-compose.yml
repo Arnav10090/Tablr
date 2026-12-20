@@ -17,6 +17,41 @@ services:
     ports: ["6379:6379"]
     command: ["redis-server", "--appendonly", "yes"]
     volumes: ["tablr-redis:/data"]
+
+  # Perf profile: 4 Next.js replicas behind nginx against one Postgres + Redis.
+  # Usage: docker compose --profile perf up -d --build
+  web-1: &web_perf
+    profiles: ["perf"]
+    image: tablr-web:perf
+    build:
+      context: .
+      dockerfile: perf/Dockerfile.web
+    environment:
+      DATABASE_URL: postgresql://tablr:tablr@postgres:5432/tablr_scale?schema=public&connection_limit=15
+      REDIS_URL: redis://redis:6379
+      NEXT_PUBLIC_APP_URL: http://localhost:8080
+      FEATURE_FLAGS: ""
+      INVENTORY_WINDOW_DAYS: "30"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  web-2:
+    <<: *web_perf
+    build: !reset null
+  web-3:
+    <<: *web_perf
+    build: !reset null
+  web-4:
+    <<: *web_perf
+    build: !reset null
+  lb:
+    profiles: ["perf"]
+    image: nginx:1.27-alpine
+    ports: ["8080:8080"]
+    volumes: ["./perf/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on: ["web-1", "web-2", "web-3", "web-4"]
 volumes:
   tablr-postgres:
   tablr-redis:

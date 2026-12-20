@@ -3,7 +3,7 @@ name: Scale Seed & Perf Check
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 20 * * *" # Daily 01:30 IST
+    - cron: "0 20 * * 6" # Weekly (Sunday 01:30 IST)
 
 jobs:
   scale-seed:

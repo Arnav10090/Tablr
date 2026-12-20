@@ -1,12 +1,15 @@
 import http from "k6/http";
 import { check, sleep } from "k6";
 
-// Run against a production build connected to the scale dataset (tablr_scale):
-//   k6 run -e BASE_URL=http://localhost:3000 -e VUS=50 perf/discovery.k6.js
-//   k6 run -e BASE_URL=http://localhost:3000 -e VUS=200 perf/discovery.k6.js
+// Run modes:
+//   Realistic (1-3s think time per VU, maps to human browsing / PRD 2,000 RPS peak planning):
+//     k6 run -e BASE_URL=http://localhost:8080 -e MODE=realistic -e VUS=200 -e DURATION=30s perf/discovery.k6.js
+//   Stress (closed-loop 50ms think time, saturates app replicas):
+//     k6 run -e BASE_URL=http://localhost:8080 -e MODE=stress -e VUS=200 -e DURATION=30s perf/discovery.k6.js
 const BASE_URL = __ENV.BASE_URL || "http://localhost:3000";
 const VUS = Number(__ENV.VUS || 50);
 const DURATION = __ENV.DURATION || "30s";
+const MODE = __ENV.MODE || "stress";
 
 const CITIES = [
   "nagpur",
@@ -35,6 +38,16 @@ function istDate(daysAhead = 3) {
 }
 
 const TARGET_DATE = __ENV.SEARCH_DATE || istDate(3);
+
+function thinkTime() {
+  if (MODE === "realistic") {
+    // 1 to 3 seconds of realistic user think time between requests.
+    sleep(1 + Math.random() * 2);
+  } else {
+    // Closed-loop stress mode (50 ms pause).
+    sleep(0.05);
+  }
+}
 
 export const options = {
   scenarios: {
@@ -69,7 +82,7 @@ export function runSearch() {
   check(res, {
     "search status 200": (r) => r.status === 200,
   });
-  sleep(0.05);
+  thinkTime();
 }
 
 export function runAutocomplete() {
@@ -82,5 +95,5 @@ export function runAutocomplete() {
   check(res, {
     "autocomplete status 200": (r) => r.status === 200,
   });
-  sleep(0.05);
+  thinkTime();
 }
