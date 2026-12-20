@@ -6,7 +6,7 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 
 - [x] **M0 Foundation** — Workspace, tooling, CI, containers, tokens, base layout, health endpoint, error handling, structured logging, validated config and feature flags. All workflow commands passed through `pnpm ci:local`; GitHub-hosted execution is pending a remote.
 - [x] **M1 Data and seed** — Core PRD entities, PostgreSQL schema/migrations, deterministic seed for 3 cities and 60 fictional restaurants with inventory and related content; integrity and idempotency integration tests pass locally.
-- [ ] **M2 Discovery — ready for review** — Search, SQL availability, filters/sorts, URL state, autocomplete, SEO city/cuisine pages, sitemap/robots and Playwright/axe coverage are implemented. Remaining gaps are listed below; M3 has not started.
+- [x] **M2 Discovery — follow-ups complete (ready for review)** — Search, SQL availability, filters/sorts, URL state, autocomplete, SEO city/cuisine pages, sitemap/robots, scale seed (`pnpm db:seed:scale`), `EXPLAIN`/`k6` benchmarks, real Haversine distance, ≤30s list caching + live slot test, Prisma 6.19.3 config migration, `WishlistStore`, `README.md` and `docs/RELEASE.md` are complete. M3 has not started.
 - [ ] **M3 Restaurant page** — Public restaurant details, booking widget, offers, reviews, policies and structured data.
 - [ ] **M4 Booking engine** — Slot generation, holds, idempotency, booking state machine and concurrency safety.
 - [ ] **M5 Checkout/payments** — Offer rules, deposits, payment adapter, messages and confirmation.
@@ -32,13 +32,33 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 - [ ] SUP-01, SUP-02, SUP-03
 - [ ] NTF-01, NTF-02, NTF-03, NTF-04
 
-## M0/M1/M2 verification checkpoint
+## M2 follow-ups verification checkpoint
 
-`pnpm ci:local` completed with exit code 0 after recreating only `tablr_ci_local`. Output summary: frozen install succeeded; typecheck and lint exited 0; Prettier said “All matched files use Prettier code style!”; no-op scan checked 5 manifests; audit said “No known vulnerabilities found”; the CI run's secret scan checked 95 tracked files and full Git history; unit tests passed (5 files, 13 tests); Prisma validated; all 7 migrations applied; seed ran twice and reported 3 cities/60 outlets each time; integration tests passed (1 file, 12 tests); production build generated 11 routes; Playwright passed 12 tests including dish/collection search, URL crawlability/noindex, 20-sample p95 gates and axe on home/search/city; JS budget was 112,525 gzip bytes of 174,080; parity check said all 18 commands match.
+`pnpm ci:local` exited 0 (2m43s) on a clean recreated `tablr_ci_local` database:
 
-After the final M2 commit, `pnpm secret:scan` exited 0 with “Secret scan passed: 100 tracked files and full Git history checked.”
+- `pnpm install --frozen-lockfile`: exit 0, lockfile up to date.
+- `pnpm typecheck`: exit 0 (config, ui, db `prisma validate` via `prisma.config.ts` with no deprecation notice, web `tsc --noEmit`).
+- `pnpm lint`: exit 0 (0 errors, 0 warnings; `@next/eslint-plugin-next@15.5.31` enabled at root).
+- `pnpm format:check`: exit 0 (“All matched files use Prettier code style!”).
+- `pnpm check:noop-scripts`: exit 0 (5 manifests checked, no placeholders).
+- `pnpm audit --audit-level high`: exit 0 (“No known vulnerabilities found”).
+- `pnpm secret:scan`: exit 0 (100 tracked files and full Git history checked).
+- `pnpm test`: exit 0 (6 files, 19 tests passed, including 6 new Haversine/locality tests in `apps/web/tests/geo.test.ts`).
+- `pnpm db:migrate:deploy`: exit 0 (8 migrations applied, including `20261220233000_perf_indexes`).
+- `pnpm db:seed` (twice): exit 0 both runs (3 cities, 60 fictional outlets each).
+- `pnpm test:integration`: exit 0 (1 file, 13 tests passed, including `removes a just-booked or just-blocked slot from live availability immediately`).
+- `pnpm build`: exit 0 (11 routes generated; Next 15's internal lint step still prints its monorepo flat-config plugin notice).
+- `pnpm e2e`: exit 0 (12 Playwright tests passed, including axe on `/`, `/search?city=nagpur`, `/nagpur/restaurants`).
+- `pnpm check:js-budget`: exit 0 (112,525 gzip bytes across 7 chunks, budget 174,080).
+- `pnpm check:ci-parity`: exit 0 (all 18 workflow commands match `ci:local` order).
 
-CI requirements and local gates are complete. GitHub Actions has not run because no Git remote is configured in this workspace. M0 is complete against local CI parity; obtain the first hosted run when publishing the repository.
+Scale seed and benchmarks on `tablr_scale` (4,000 outlets, 8 cities, 90 days / 5,040,000 `SlotInventory` rows):
+
+- `pnpm db:seed:scale`: exit 0 in 559.6s (8 cities × 500 outlets, +630,000 slots per city = 5,040,000 total, plus `ANALYZE`).
+- `EXPLAIN (ANALYZE, BUFFERS)` post-index: availability search **22.569 ms → 9.777 ms** (`Index Only Scan` on `SlotInventory_avail_cover_idx`, `Heap Fetches: 0`); autocomplete **2.727 ms**; city landing **7.082 ms → 5.734 ms** (`Offer_active_outlet_idx`).
+- `k6` (`perf/discovery.k6.js`, `grafana/k6:latest`, single local `next start` process):
+  - **50 VUs**: **PASS** — 277.4 req/s, 0.00% errors, search p50/p95/p99 = 163.43 / **212.95** / 280.24 ms (< 300 ms), autocomplete p50/p95/p99 = 80.25 / **158.13** / 187.90 ms (< 200 ms).
+  - **200 VUs**: **FAIL (target not weakened)** — 328.8 req/s (+30.4% vs 252.1 before), 0.00% errors, search p50/p95/p99 = 750.83 / **863.36** / 955.83 ms, autocomplete p50/p95/p99 = 365.18 / **437.07** / 731.02 ms (-46% vs 816.35 before). Single-process CPU/event-loop queueing explains the gap; see `docs/PERF.md`.
 
 ### Discovery requirement status
 
@@ -50,7 +70,7 @@ CI requirements and local gates are complete. GitHub Actions has not run because
 | DIS-04                 | Complete | Cuisine, price, rating, distance, offer and amenity filters are in URL-backed search.                                                                                                                     |
 | DIS-05                 | Complete | Relevance, rating, distance, price, popularity and offer sorts are supported by the service and API.                                                                                                      |
 | DIS-06 (P1)            | Open     | Map and clustered pins are not included in this P0 review checkpoint.                                                                                                                                     |
-| DIS-07                 | Complete | Cards include local image, name, cuisines, locality, approximate city-center distance, rating and count, cost, offer, next slots and wishlist control.                                                    |
+| DIS-07                 | Complete | Cards include local image, name, cuisines, locality, real Haversine distance (only when a point is selected), rating and count, cost, offer, next slots and `WishlistStore`-backed wishlist control.      |
 | DIS-08                 | Complete | 20 item URL-backed pagination, a route loading skeleton and Next/browser scroll restoration on Back are present.                                                                                          |
 | DIS-09                 | Complete | Empty state and relaxed-filter suggestions render; Playwright covers the empty state.                                                                                                                     |
 | DIS-10                 | Complete | Search/filter state is URL-backed, canonical metadata is present, and filter combinations are noindex. Shareable URL Playwright test passes.                                                              |
@@ -81,9 +101,10 @@ The invariant and generator tests are in `packages/db/tests/integration/schema.i
 
 ## Deviations and open questions
 
-- M2 is ready for review. DIS-01's upcoming-booking card is a signed-out placeholder because account and booking data are not available until later milestones. DIS-06 is P1 and omitted under the P0-first convention.
-- Wishlist and recently viewed are browser-local. Upcoming bookings require the later account/booking work.
-- Search distance currently uses a city-center coordinate approximation; there is no geospatial index or map view.
-- End-to-end p95 has not been measured under representative production load. `docs/PERF.md` records the seeded SQL plan and performance targets.
-- GitHub Actions is configured but cannot be triggered from this workspace because no remote is configured. The exact command parity and full local workflow passed.
-- Prisma 6 prints a deprecation notice for `package.json#prisma`; migration to `prisma.config.ts` remains open before Prisma 7.
+- M2 follow-ups are complete and stopped for review; M3 has not started.
+- DIS-01's upcoming-booking card remains a signed-out placeholder until account and booking milestones (M4+) are implemented. DIS-06 (map view) is P1 and omitted under the P0-first convention.
+- Wishlist is behind `WishlistStore` (`LocalStorageWishlistStore`) and recently viewed is browser-local until account sync is built.
+- At 200 concurrent VUs against a single local `next start` process on `tablr_scale`, throughput saturates at 328.8 req/s (search p95 863.36 ms, autocomplete p95 437.07 ms, 0.00% errors). Targets (< 300 ms / < 200 ms) were not weakened; multi-process deployment and/or Redis/CDN caching honoring `max-age=15, stale-while-revalidate=15` is required for 200+ VU concurrency.
+- Next.js 15's built-in `next build` linter still prints a plugin-detection warning for root-level ESLint 9 flat configs in this monorepo, even though `pnpm lint` runs `@next/eslint-plugin-next@15.5.31` with 0 errors and 0 warnings.
+- Prisma is pinned to `6.19.3` with `packages/db/prisma.config.ts`; the `package.json#prisma` deprecation notice is resolved.
+- GitHub remote `origin/main` is configured; enable the branch protection rules documented in `docs/RELEASE.md` after pushing.

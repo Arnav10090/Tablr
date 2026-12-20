@@ -2,61 +2,50 @@
 
 Last updated: 2026-12-20
 
-This file records implemented milestones and verification output. M3 remains stopped until this M2 checkpoint is reviewed.
+This file records implemented milestones and verification output. M3 remains stopped until this M2 follow-ups checkpoint is reviewed.
 
 ## Milestone status
 
-- **M0 Foundation: complete against local CI parity.** Strict ESLint, Prettier, Vitest, Husky hooks, audit, secret/no-op scans, DB integration checks, build, Playwright/axe, bundle budget and `pnpm ci:local` are configured and pass locally. A hosted GitHub Actions run is pending because no remote is configured.
-- **M1 Data and seed: complete.** Seven migrations cover core PRD entities, integrity rules and discovery indexes. Seed data is deterministic, idempotent and uses local cuisine SVGs. Reusable rolling inventory generation handles IST-to-UTC conversion and blocked/occupied dates.
-- **M2 Discovery: ready for review.** Search covers restaurant/cuisine/dish/locality/collection, SQL availability, URL state, keyboard autocomplete, filters/sorts, recently viewed, SEO city/cuisine pages, sitemap/robots, skeleton loading, e2e/a11y and local p95 checks are implemented. The upcoming-booking card remains a signed-out placeholder; P1 map view is omitted. M3 has not started.
+- **M0 Foundation: complete against local CI parity.** Strict ESLint, Prettier, Vitest, Husky hooks, audit, secret/no-op scans, DB integration checks, build, Playwright/axe, bundle budget and `pnpm ci:local` pass locally.
+- **M1 Data and seed: complete.** Eight migrations cover core PRD entities, integrity rules, discovery trigram indexes and covering performance indexes (`20261220233000_perf_indexes`).
+- **M2 Discovery + follow-ups: complete, ready for review.** Includes scale seed (`pnpm db:seed:scale` + `.github/workflows/scale-seed.yml`), `EXPLAIN (ANALYZE, BUFFERS)` and `k6` load tests in `docs/PERF.md`, real Haversine distance with geolocation/locality selection and hidden distance when unset, ≤30s list caching + live-slot disappearance test, Prisma `6.19.3` pinned with `packages/db/prisma.config.ts`, `WishlistStore` interface, `@next/eslint-plugin-next@15.5.31` in root ESLint, `README.md`, and `docs/RELEASE.md`. M3 has not started.
 - **M3–M9: not started.**
 
-## Latest local CI-equivalent command results
+## Latest verification results (`pnpm ci:local` on clean `tablr_ci_local`)
 
-| Command/check                    | Actual result                                                                                                                                   |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm install --frozen-lockfile` | Exit 0; lockfile up to date. pnpm noted ignored esbuild build scripts.                                                                          |
-| `pnpm typecheck`                 | Exit 0; config, UI, DB schema and web typechecks completed.                                                                                     |
-| `pnpm lint`                      | Exit 0; ESLint completed without findings.                                                                                                      |
-| `pnpm format:check`              | Exit 0; “All matched files use Prettier code style!”                                                                                            |
-| `pnpm check:noop-scripts`        | Exit 0; checked 5 package manifests, no placeholders.                                                                                           |
-| `pnpm audit --audit-level high`  | Exit 0; “No known vulnerabilities found”.                                                                                                       |
-| `pnpm secret:scan`               | Exit 0 after final M2 commit; 100 tracked files and full Git history checked with no matches.                                                   |
-| `pnpm test`                      | Exit 0; 5 files, 13 tests passed.                                                                                                               |
-| Prisma validate                  | Exit 0; schema valid (Prisma prints a config deprecation notice).                                                                               |
-| `pnpm db:migrate:deploy`         | Exit 0; all 7 migrations applied to clean CI-local DB.                                                                                          |
-| `pnpm db:seed` twice             | Exit 0 both runs; each reported 3 cities and 60 fictional outlets.                                                                              |
-| `pnpm test:integration`          | Exit 0; 1 file, 12 database tests passed.                                                                                                       |
-| `pnpm build`                     | Exit 0; 11 Next routes generated. Next warns about the optional Next ESLint plugin.                                                             |
-| `pnpm playwright:install`        | Exit 0.                                                                                                                                         |
-| `pnpm e2e`                       | Exit 0; 12 Playwright tests passed, including dish/collection search, crawlability/noindex, 20-request p95 checks, and axe on home/search/city. |
-| `pnpm check:js-budget`           | Exit 0; 112,525 gzip bytes across 7 chunks against 174,080.                                                                                     |
-| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                                                                                        |
+| Command/check                    | Actual result                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install --frozen-lockfile` | Exit 0; lockfile up to date (982ms). pnpm noted ignored esbuild build scripts.                                       |
+| `pnpm typecheck`                 | Exit 0; config, UI, DB (`prisma validate` via `prisma.config.ts`, no deprecation warning) and web typechecks passed. |
+| `pnpm lint`                      | Exit 0; 0 errors, 0 warnings (`@next/eslint-plugin-next@15.5.31` active in root config).                             |
+| `pnpm format:check`              | Exit 0; “All matched files use Prettier code style!”                                                                 |
+| `pnpm check:noop-scripts`        | Exit 0; 5 package manifests checked, no placeholders.                                                                |
+| `pnpm audit --audit-level high`  | Exit 0; “No known vulnerabilities found”.                                                                            |
+| `pnpm secret:scan`               | Exit 0; 100 tracked files and full Git history checked with no matches.                                              |
+| `pnpm test`                      | Exit 0; 6 files, 19 tests passed (includes 6 new Haversine/locality tests in `apps/web/tests/geo.test.ts`).          |
+| `pnpm db:migrate:deploy`         | Exit 0; 8 migrations applied cleanly (includes `20261220233000_perf_indexes`).                                       |
+| `pnpm db:seed` twice             | Exit 0 both runs; 3 cities and 60 fictional outlets each.                                                            |
+| `pnpm test:integration`          | Exit 0; 1 file, 13 tests passed (includes live-slot disappearance after booking/blocking).                           |
+| `pnpm build`                     | Exit 0; 11 Next routes generated (Next 15 internal lint still warns on monorepo root flat config).                   |
+| `pnpm e2e`                       | Exit 0; 12 Playwright tests passed, including axe on `/`, `/search?city=nagpur`, `/nagpur/restaurants`.              |
+| `pnpm check:js-budget`           | Exit 0; 112,525 gzip bytes across 7 chunks (budget 174,080).                                                         |
+| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                                                             |
 
-These ran locally against Docker PostgreSQL 16/Redis, using a clean isolated `tablr_ci_local` database. GitHub Actions itself has not run yet.
+## Scale seed and performance (`tablr_scale`, 4,000 outlets / 5.04M slots)
 
-The repository is on `main` with four conventional commits, including `feat(discovery): expand search and complete M2`. `.env` and `*.tsbuildinfo` are ignored. The committed full-history-equivalent secret scan passed. No Git remote is configured, so the GitHub Gitleaks action itself has not run yet.
-
-## PRD requirement IDs
-
-- M2: DIS-02, DIS-03, DIS-04, DIS-05, DIS-07, DIS-08, DIS-09, DIS-10 and SEO city/cuisine pages are complete. DIS-01 is partial only for displaying signed-in upcoming bookings; DIS-06 is P1 and omitted. See `docs/BUILD_PLAN.md` for precise scope.
-- No booking, payment, partner, admin, support, messaging, or review functional requirement IDs are marked complete yet.
-- Data-model groundwork covers the PRD 14.3 entities for users/consents, restaurants/outlets, service periods/tables/inventory, booking/event, offers/redemption, payment/refund/settlement, review, notification, loyalty ledger, and audit log.
-- Requirement mapping and the exact invariant-to-test table are in `docs/BUILD_PLAN.md`.
-
-## Local services and commands
-
-- PostgreSQL and Redis are in `docker-compose.yml`.
-- `pnpm dev` starts the app.
-- `pnpm db:migrate:deploy` applies checked-in migrations; `pnpm db:seed` seeds local data.
-- `pnpm db:inventory` generates a rolling slot window (default 30 days, configurable 1–90).
-- `pnpm ci:local` recreates only `tablr_ci_local` and runs the CI workflow commands in order.
-- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test`, and `pnpm test:integration` run checks.
+- `pnpm db:seed:scale`: exit 0 in 559.6s (8 cities × 500 outlets, 90 days = 5,040,000 `SlotInventory` rows, 4,000 offers, 12,000 reviews, 20,000 photos, followed by `ANALYZE`).
+- `EXPLAIN (ANALYZE, BUFFERS)`:
+  - Availability search: **22.569 ms → 9.777 ms** (Index Only Scan on `SlotInventory_avail_cover_idx`, `Heap Fetches: 0`).
+  - Autocomplete (`biryani`): **2.727 ms** (uses `Outlet_name_trgm_idx`).
+  - City landing (popularity): **7.082 ms → 5.734 ms** (uses `Offer_active_outlet_idx`).
+- `k6` (`perf/discovery.k6.js` via `grafana/k6:latest`, single local `next start` process):
+  - **50 VUs**: **PASS** — 277.4 req/s, 0.00% errors, search p50/p95/p99 = 163.43 / **212.95** / 280.24 ms (< 300 ms), autocomplete p50/p95/p99 = 80.25 / **158.13** / 187.90 ms (< 200 ms).
+  - **200 VUs**: **FAIL (targets not weakened)** — 328.8 req/s (+30.4% vs 252.1 before), 0.00% errors, search p50/p95/p99 = 750.83 / **863.36** / 955.83 ms, autocomplete p50/p95/p99 = 365.18 / **437.07** / 731.02 ms (-46% vs 816.35 before). See `docs/PERF.md` for single-process queueing analysis.
 
 ## Deviations and open questions
 
-- GitHub Actions has not run because this checkout has no remote. Local CI parity passed every listed workflow command.
-- M2 has a single-query EXPLAIN record (0.501 ms) but no production-like p95 measurement; budgets remain under 300 ms for discovery/availability and under 200 ms for autocomplete.
-- M2 gap: upcoming bookings are not loaded because account and booking milestones are not implemented. Map view is P1 and omitted.
-- Distance uses a city-center approximation; wishlist is browser-local. Prisma config migration and the optional Next ESLint plugin remain maintenance items.
-- Provider adapters for OTP, messaging, payments, maps and external services remain future milestone work.
+- DIS-01 upcoming-booking card remains a signed-out placeholder until account/booking milestones. DIS-06 (map view) is P1 and omitted.
+- Wishlist is abstracted behind `WishlistStore` (`LocalStorageWishlistStore`) for future account sync.
+- 200 VU single-process latency exceeds p95 targets due to local Node.js event-loop saturation (~329 req/s ceiling); horizontal scaling and/or Redis/CDN caching honoring the ≤30s header is required at that concurrency.
+- Next 15's internal `next build` lint check still prints the plugin-detection warning for root-level ESLint 9 flat configs, while `pnpm lint` runs `@next/eslint-plugin-next@15.5.31` cleanly.
+- `origin/main` is configured; enable branch protection settings listed in `docs/RELEASE.md`.
