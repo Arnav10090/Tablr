@@ -28,6 +28,7 @@ export type SearchInput = {
 
 export type RestaurantCard = {
   id: string;
+  city: string;
   name: string;
   slug: string;
   locality: string;
@@ -52,6 +53,17 @@ export type SearchPage = {
   pageSize: 20;
 };
 
+export type LiveSlotDetail = {
+  startsAt: string;
+  mode: "INSTANT" | "REQUEST";
+  availableCovers: number;
+};
+
+export type AlternativeDate = {
+  date: string;
+  slotCount: number;
+};
+
 export interface AvailabilityService {
   findAvailable(
     input: Pick<SearchInput, "city" | "date" | "time" | "partySize"> & {
@@ -67,6 +79,22 @@ export interface AvailabilityService {
     date: string;
     partySize: number;
   }): Promise<string[]>;
+  findLiveSlotDetailsForOutlet(input: {
+    outletId: string;
+    date: string;
+    partySize: number;
+    cutoffMinutes?: number;
+    now?: Date;
+  }): Promise<LiveSlotDetail[]>;
+  findAlternativeDatesForOutlet(input: {
+    outletId: string;
+    partySize: number;
+    excludeDate: string;
+    windowDays: number;
+    cutoffMinutes?: number;
+    limit?: number;
+    now?: Date;
+  }): Promise<AlternativeDate[]>;
 }
 
 export interface SearchService {
@@ -144,15 +172,42 @@ export class PostgresAvailabilityService implements AvailabilityService {
     date: string;
     partySize: number;
   }): Promise<string[]> {
+    const details = await this.findLiveSlotDetailsForOutlet(input);
+    return details.map((slot) => slot.startsAt);
+  }
+
+  async findLiveSlotDetailsForOutlet(input: {
+    outletId: string;
+    date: string;
+    partySize: number;
+    cutoffMinutes?: number;
+    now?: Date;
+  }): Promise<LiveSlotDetail[]> {
     const from = localIstToUtc(input.date, "00:00");
     const to = localIstToUtc(input.date, "23:59");
-    const rows = await db.$queryRaw<{ startsAt: Date }[]>(Prisma.sql`
-      SELECT s."startsAt"
+    const cutoffFloor =
+      typeof input.cutoffMinutes === "number"
+        ? new Date(
+            (input.now ?? new Date()).getTime() + input.cutoffMinutes * 60_000,
+          )
+        : null;
+    const effectiveFrom =
+      cutoffFloor && cutoffFloor > from ? cutoffFloor : from;
+    const rows = await db.$queryRaw<
+      { startsAt: Date; mode: "INSTANT" | "REQUEST"; availableCovers: number }[]
+    >(Prisma.sql`
+      SELECT
+        s."startsAt",
+        s.mode,
+        LEAST(
+          s."onlineCap" - s."heldCovers" - s."bookedCovers",
+          s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers"
+        )::int AS "availableCovers"
       FROM "SlotInventory" s
       JOIN "Outlet" o ON o.id = s."outletId"
       WHERE s."outletId" = ${input.outletId}
         AND o.status = 'LIVE'
-        AND s."startsAt" >= ${from} AND s."startsAt" <= ${to}
+        AND s."startsAt" >= ${effectiveFrom} AND s."startsAt" <= ${to}
         AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
         AND NOT EXISTS (
@@ -160,7 +215,58 @@ export class PostgresAvailabilityService implements AvailabilityService {
           WHERE b."outletId" = o.id AND b.date = ${from}
         )
       ORDER BY s."startsAt" ASC`);
-    return rows.map((row) => row.startsAt.toISOString());
+    return rows.map((row) => ({
+      startsAt: row.startsAt.toISOString(),
+      mode: row.mode,
+      availableCovers: row.availableCovers,
+    }));
+  }
+
+  async findAlternativeDatesForOutlet(input: {
+    outletId: string;
+    partySize: number;
+    excludeDate: string;
+    windowDays: number;
+    cutoffMinutes?: number;
+    limit?: number;
+    now?: Date;
+  }): Promise<AlternativeDate[]> {
+    const now = input.now ?? new Date();
+    const cutoffMinutes = input.cutoffMinutes ?? 60;
+    const windowDays = Math.min(90, Math.max(1, input.windowDays));
+    const cutoffFloor = new Date(now.getTime() + cutoffMinutes * 60_000);
+    const windowEnd = new Date(now.getTime() + windowDays * 86_400_000);
+    const excludeStart = localIstToUtc(input.excludeDate, "00:00");
+    const excludeEnd = new Date(excludeStart.getTime() + 86_400_000);
+    const limit = input.limit ?? 4;
+
+    const rows = await db.$queryRaw<{ istDate: string; slotCount: number }[]>(
+      Prisma.sql`
+      SELECT
+        to_char(s."startsAt" + interval '330 minutes', 'YYYY-MM-DD') AS "istDate",
+        count(*)::int AS "slotCount"
+      FROM "SlotInventory" s
+      JOIN "Outlet" o ON o.id = s."outletId"
+      WHERE s."outletId" = ${input.outletId}
+        AND o.status = 'LIVE'
+        AND s."startsAt" >= ${cutoffFloor}
+        AND s."startsAt" <= ${windowEnd}
+        AND NOT (s."startsAt" >= ${excludeStart} AND s."startsAt" < ${excludeEnd})
+        AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+        AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+        AND NOT EXISTS (
+          SELECT 1 FROM "BlockedDate" b
+          WHERE b."outletId" = o.id
+            AND b.date = ((date_trunc('day', s."startsAt" + interval '330 minutes')) - interval '330 minutes')
+        )
+      GROUP BY 1
+      ORDER BY 1 ASC
+      LIMIT ${limit}`,
+    );
+    return rows.map((row) => ({
+      date: row.istDate,
+      slotCount: row.slotCount,
+    }));
   }
 }
 
@@ -306,7 +412,7 @@ export class PostgresSearchService implements SearchService {
     const cuisineLateral = Prisma.sql`LEFT JOIN LATERAL (SELECT string_agg(cu.name, ', ' ORDER BY cu.name) AS names FROM "OutletCuisine" oc JOIN "Cuisine" cu ON cu.id=oc."cuisineId" WHERE oc."outletId"=o.id) cuisine_names ON true`;
     const baseQuery = Prisma.sql`
       WITH listing AS (
-        SELECT o.id, o.name, o.slug, o.locality, o."priceForTwoPaise", o.rating,
+        SELECT o.id, c.slug AS city_slug, o.name, o.slug, o.locality, o."priceForTwoPaise", o.rating,
           o.latitude, o.longitude, o."ratingCount",
           ${offerSelect}
           ${query ? Prisma.sql`greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query})))` : Prisma.sql`0::real`} AS relevance,
@@ -323,7 +429,7 @@ export class PostgresSearchService implements SearchService {
         ORDER BY ${order}
         LIMIT 20 OFFSET ${offset}
       )
-      SELECT page.id, page.name, page.slug, page.locality, page."priceForTwoPaise", page.rating::float AS rating,
+      SELECT page.id, page.city_slug AS city, page.name, page.slug, page.locality, page."priceForTwoPaise", page.rating::float AS rating,
         page.latitude::float8 AS latitude, page.longitude::float8 AS longitude,
         CASE WHEN page.distance_km_raw IS NULL THEN NULL ELSE round(page.distance_km_raw::numeric, 1)::float END AS "distanceKm",
         page."ratingCount", coalesce(p.url,'/placeholders/dining.svg') AS photo,
@@ -361,6 +467,7 @@ export class PostgresSearchService implements SearchService {
     return {
       items: rows.map((row) => ({
         id: row.id,
+        city: row.city,
         name: row.name,
         slug: row.slug,
         locality: row.locality,

@@ -25,7 +25,7 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
   return (
     <article className="restaurant-card">
       <TrackedRestaurantLink
-        href={`/restaurant/${item.slug}`}
+        href={`/restaurants/${item.city}/${item.slug}`}
         className="restaurant-photo-link"
         aria-label={`View ${item.name}`}
         outletId={item.id}
@@ -44,7 +44,7 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
         <div className="card-title-row">
           <h2>
             <TrackedRestaurantLink
-              href={`/restaurant/${item.slug}`}
+              href={`/restaurants/${item.city}/${item.slug}`}
               outletId={item.id}
               name={item.name}
             >
@@ -73,7 +73,7 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
             {item.nextSlots.map((slot) => (
               <Link
                 key={slot}
-                href={`/restaurant/${item.slug}?slot=${encodeURIComponent(slot)}`}
+                href={`/restaurants/${item.city}/${item.slug}?slot=${encodeURIComponent(slot)}`}
               >
                 {timeInIst(slot)}
               </Link>

@@ -26,7 +26,7 @@ export default async function Home() {
         endsAt: { gt: new Date() },
         outlet: { city: { slug: "nagpur" }, status: "LIVE" },
       },
-      include: { outlet: true },
+      include: { outlet: { include: { city: true } } },
       take: 3,
       orderBy: { percentOff: "desc" },
     }),
@@ -93,7 +93,7 @@ export default async function Home() {
           {trending.items.slice(0, 4).map((place) => (
             <TrackedRestaurantLink
               key={place.id}
-              href={`/restaurant/${place.slug}`}
+              href={`/restaurants/${place.city}/${place.slug}`}
               outletId={place.id}
               name={place.name}
             >
@@ -124,7 +124,10 @@ export default async function Home() {
       <section className="collection-links">
         <h2>Top offers</h2>
         {offers.map((offer) => (
-          <Link key={offer.id} href={`/restaurant/${offer.outlet.slug}`}>
+          <Link
+            key={offer.id}
+            href={`/restaurants/${offer.outlet.city.slug}/${offer.outlet.slug}`}
+          >
             {offer.title} · {offer.outlet.name}
           </Link>
         ))}

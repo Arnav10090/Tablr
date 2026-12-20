@@ -51,7 +51,11 @@ export default async function CollectionPage({ params }: Props) {
           .map((item) => (
             <article key={item.id}>
               <h2>
-                <Link href={`/restaurant/${item.slug}`}>{item.name}</Link>
+                <Link
+                  href={`/restaurants/${collection.city.slug}/${item.slug}`}
+                >
+                  {item.name}
+                </Link>
               </h2>
               <p>
                 {item.locality} · ★ {item.rating.toFixed(1)}
