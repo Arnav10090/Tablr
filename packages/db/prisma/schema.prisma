@@ -206,12 +206,16 @@ model Outlet {
   city                     City               @relation(fields: [cityId], references: [id])
 
   @@index([cityId, status])
+  @@index([cityId, status, ratingCount(sort: Desc)], map: "Outlet_cityId_status_ratingCount_idx")
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Outlet_name_trgm_idx")
 }
 
 model Cuisine {
   id      String          @id @default(cuid())
   name    String          @unique
   outlets OutletCuisine[]
+
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Cuisine_name_trgm_idx")
 }
 
 model OutletCuisine {
@@ -300,12 +304,13 @@ model SlotInventory {
   isBlocked            Boolean     @default(false)
   blockedReason        String?
   isStopSell           Boolean     @default(false)
-  updatedAt            DateTime    @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  updatedAt            DateTime    @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   outlet               Outlet      @relation(fields: [outletId], references: [id], onDelete: Cascade)
   bookings             Booking[]
   holds                SlotHold[]
 
   @@unique([outletId, startsAt])
+  @@index([startsAt], map: "SlotInventory_startsAt_idx")
 }
 
 model BlockedDate {
@@ -357,19 +362,19 @@ model Review {
 
 model Booking {
   id                         String                   @id @default(cuid())
-  bookingCode                String?                  @unique @db.Char(8)
+  bookingCode                String                   @unique @db.Char(8)
   userId                     String
   outletId                   String
   inventoryId                String
   offerId                    String?
   parentBookingId            String?
-  bookingKind                BookingKind              @default(INSTANT_FREE)
+  bookingKind                BookingKind
   partySize                  Int
-  turnMinutes                Int                      @default(90)
+  turnMinutes                Int
   depositPaise               Int                      @default(0)
   prepaidAmountPaise         Int                      @default(0)
-  freeCancelHours            Int                      @default(24)
-  cancellationPolicySnapshot String                   @default("")
+  freeCancelHours            Int
+  cancellationPolicySnapshot String
   modificationCount          Int                      @default(0)
   status                     BookingStatus            @default(HELD)
   idempotencyKey             String
@@ -378,8 +383,6 @@ model Booking {
   specialRequests            String?
   specialRequestTags         String[]                 @default([])
   qrTokenHash                String?
-  holdExpiresAt              DateTime?
-  partnerDeadlineAt          DateTime?
   confirmedAt                DateTime?
   cancelledAt                DateTime?
   checkedInAt                DateTime?
@@ -389,7 +392,7 @@ model Booking {
   declinedAt                 DateTime?
   expiredAt                  DateTime?
   createdAt                  DateTime                 @default(now())
-  updatedAt                  DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  updatedAt                  DateTime                 @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   user                       User                     @relation(fields: [userId], references: [id])
   outlet                     Outlet                   @relation(fields: [outletId], references: [id])
   inventory                  SlotInventory            @relation(fields: [inventoryId], references: [id])
@@ -416,10 +419,10 @@ model BookingEvent {
   bookingId      String
   fromStatus     BookingStatus?
   toStatus       BookingStatus
-  eventType      BookingEventType @default(TRANSITION)
+  eventType      BookingEventType
   actorId        String
-  actorRole      ActorRole        @default(SYSTEM)
-  bookingVersion Int              @default(1)
+  actorRole      ActorRole
+  bookingVersion Int
   reasonCode     String
   source         String
   correlationId  String?
@@ -443,8 +446,8 @@ model SlotHold {
   maxExpiresAt   DateTime
   releasedAt     DateTime?
   releaseReason  String?
-  createdAt      DateTime      @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
-  updatedAt      DateTime      @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  createdAt      DateTime      @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
+  updatedAt      DateTime      @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   booking        Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   inventory      SlotInventory @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
   user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -455,18 +458,19 @@ model IdempotencyKey {
   userId         String
   endpoint       String    @default("legacy")
   requestHash    String
-  status         String    @default("COMPLETED")
+  status         String
   statusCode     Int?
   resourceId     String?
   response       Json?
   leaseExpiresAt DateTime?
   createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  updatedAt      DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   expiresAt      DateTime
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, endpoint, key])
   @@index([userId, expiresAt])
+  @@index([expiresAt], map: "IdempotencyKey_expiresAt_idx")
 }
 
 model Payment {
@@ -475,7 +479,7 @@ model Payment {
   rebookedBookingId        String?
   currency                 String                   @default("INR")
   gateway                  String?
-  purpose                  PaymentPurpose           @default(DEPOSIT)
+  purpose                  PaymentPurpose
   gatewayOrderId           String?                  @unique
   gatewayPaymentId         String?                  @unique
   method                   String?
@@ -489,7 +493,7 @@ model Payment {
   failedAt                 DateTime?
   failureCode              String?
   createdAt                DateTime                 @default(now())
-  updatedAt                DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  updatedAt                DateTime                 @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   booking                  Booking                  @relation("PaymentBooking", fields: [bookingId], references: [id], onDelete: Restrict)
   rebookedBooking          Booking?                 @relation("PaymentRebookedBooking", fields: [rebookedBookingId], references: [id], onDelete: Restrict)
   refunds                  Refund[]
@@ -499,7 +503,7 @@ model Payment {
 model Refund {
   id              String    @id @default(cuid())
   paymentId       String
-  bookingId       String?
+  bookingId       String
   amountPaise     Int
   reasonCode      String
   status          String    @default("PENDING")
@@ -508,9 +512,9 @@ model Refund {
   failureCode     String?
   processedAt     DateTime?
   createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  updatedAt       DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone")) @updatedAt
   payment         Payment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  booking         Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  booking         Booking   @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 }
 
 model OutboxEvent {
@@ -523,11 +527,11 @@ model OutboxEvent {
   status        String    @default("PENDING")
   attempts      Int       @default(0)
   maxAttempts   Int       @default(8)
-  nextAttemptAt DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  nextAttemptAt DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   lockedAt      DateTime?
   lockedBy      String?
   lastError     String?
-  createdAt     DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  createdAt     DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   publishedAt   DateTime?
 }
 
@@ -541,7 +545,7 @@ model PaymentWebhookEvent {
   status           String    @default("RECEIVED")
   attempts         Int       @default(0)
   lastError        String?
-  receivedAt       DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  receivedAt       DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   processedAt      DateTime?
 
   @@id([gateway, gatewayEventId])
@@ -557,7 +561,7 @@ model ReconciliationRun {
   mismatchCount Int                      @default(0)
   summary       Json?
   lastError     String?
-  startedAt     DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  startedAt     DateTime                 @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   completedAt   DateTime?
   mismatches    ReconciliationMismatch[]
 }
@@ -576,7 +580,7 @@ model ReconciliationMismatch {
   currency            String?
   status              String            @default("OPEN")
   details             Json?
-  createdAt           DateTime          @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  createdAt           DateTime          @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   resolvedAt          DateTime?
   run                 ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Restrict)
   payment             Payment?          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
@@ -593,7 +597,7 @@ model PartnerStrike {
   tablePromiseTriggered Boolean   @default(false)
   creditPaise           Int       @default(0)
   actorId               String
-  createdAt             DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  createdAt             DateTime  @default(dbgenerated("(timezone('UTC'::text, now()))::timestamp(3) without time zone"))
   resolvedAt            DateTime?
   outlet                Outlet    @relation(fields: [outletId], references: [id], onDelete: Restrict)
   booking               Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
