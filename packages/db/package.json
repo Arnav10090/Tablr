@@ -12,10 +12,12 @@
     "prisma": "prisma"
   },
   "dependencies": {
+    "@prisma/client": "6.19.3",
     "@tablr/config": "workspace:*",
-    "@prisma/client": "6.19.3"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "prisma": "6.19.3",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
