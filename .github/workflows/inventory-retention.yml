@@ -1,0 +1,43 @@
+name: Slot Inventory Retention
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: "Delete unreferenced SlotInventory rows older than this many days"
+        required: false
+        default: "30"
+      dry_run:
+        description: "Set to true to count eligible rows without deleting"
+        required: false
+        default: "true"
+  schedule:
+    - cron: "30 21 * * *" # Daily at 03:00 IST (off-peak)
+
+permissions:
+  contents: read
+
+jobs:
+  prune-slot-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INVENTORY_RETENTION_DAYS: ${{ github.event.inputs.retention_days || '30' }}
+      INVENTORY_RETENTION_DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: Guard DATABASE_URL secret
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not configured; skipping remote retention run."
+            exit 0
+          fi
+      - run: pnpm install --frozen-lockfile
+      - name: Prune expired unreferenced SlotInventory rows
+        if: env.DATABASE_URL != ''
+        run: pnpm db:inventory:prune

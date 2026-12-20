@@ -48,3 +48,9 @@ Database timestamps represent UTC instants. `SlotInventory.startsAt` and `Bookin
 ## Inventory generation
 
 Run `pnpm db:inventory` to fill a rolling window (default 30 days, supported range 1–90). It creates missing slots from live outlet service periods and table capacities, skips outlet/dates with bookings, and never overwrites existing inventory. A cron or queue worker can invoke the same script. Queue hook: enqueue `generate-inventory-window` with `{ startDate, days, outletId? }` and execute `generateInventoryWindow` from `packages/db/prisma/slot-inventory-generator.ts`.
+
+## Inventory retention
+
+Run `pnpm db:inventory:prune` (configured via `INVENTORY_RETENTION_DAYS`, default `30`, `INVENTORY_RETENTION_BATCH_SIZE`, default `5000`, and `INVENTORY_RETENTION_DRY_RUN`) to delete expired `SlotInventory` rows in bounded batches only when `heldCovers = 0`, `bookedCovers = 0`, and no `Booking` or `BookingEvent` references the row. Queue hook: enqueue `prune-slot-inventory` with `{ retentionDays, batchSize, dryRun? }` and execute `pruneExpiredSlotInventory` from `packages/db/prisma/prune-slot-inventory.ts`. A scheduled workflow is defined in `.github/workflows/inventory-retention.yml` (daily at 03:00 IST, skipped safely when `DATABASE_URL` secret is unset).
+
+`SlotInventory` uses `fillfactor = 75` (`20261221000000_slot_inventory_fillfactor`) to keep counter updates on-page as HOT updates. Table growth math and the monthly partitioning threshold are documented in `docs/DECISIONS.md`.
