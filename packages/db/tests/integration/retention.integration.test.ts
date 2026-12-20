@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "../../src/index.js";
 import { pruneExpiredSlotInventory } from "../../prisma/prune-slot-inventory.js";
+import { generateBookingCode } from "../../../booking-engine/src/index.js";
 
 describe("SlotInventory retention", () => {
   const runId = randomUUID().slice(0, 8);
@@ -10,6 +11,7 @@ describe("SlotInventory retention", () => {
   let expiredUnreferencedIds: string[] = [];
   let expiredWithBookingId = "";
   let expiredWithEventId = "";
+  let expiredWithHoldId = "";
   let expiredWithHeldId = "";
   let expiredWithBookedId = "";
   let recentUnreferencedId = "";
@@ -83,16 +85,36 @@ describe("SlotInventory retention", () => {
       },
     });
     expiredWithBookingId = withBooking.id;
-    await db.booking.create({
-      data: {
-        userId,
-        outletId,
-        inventoryId: withBooking.id,
-        partySize: 2,
-        status: "CONFIRMED",
-        idempotencyKey: `ret-b-${runId}`,
-        slotTime: withBooking.startsAt,
-      },
+    await db.$transaction(async (tx) => {
+      const booking = await tx.booking.create({
+        data: {
+          bookingCode: generateBookingCode(),
+          userId,
+          outletId,
+          inventoryId: withBooking.id,
+          bookingKind: "INSTANT_FREE",
+          partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
+          status: "CONFIRMED",
+          idempotencyKey: `ret-b-${runId}`,
+          slotTime: withBooking.startsAt,
+        },
+      });
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: null,
+          toStatus: "CONFIRMED",
+          eventType: "TRANSITION",
+          actorId: userId,
+          actorRole: "DINER",
+          bookingVersion: 1,
+          reasonCode: "TEST_FIXTURE",
+          source: "retention-test",
+        },
+      });
     });
 
     const withEvent = await db.slotInventory.create({
@@ -104,26 +126,88 @@ describe("SlotInventory retention", () => {
       },
     });
     expiredWithEventId = withEvent.id;
-    const bookingWithEvent = await db.booking.create({
+    await db.$transaction(async (tx) => {
+      const bookingWithEvent = await tx.booking.create({
+        data: {
+          bookingCode: generateBookingCode(),
+          userId,
+          outletId,
+          inventoryId: withEvent.id,
+          bookingKind: "INSTANT_FREE",
+          partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
+          status: "COMPLETED",
+          idempotencyKey: `ret-ev-${runId}`,
+          slotTime: withEvent.startsAt,
+        },
+      });
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: bookingWithEvent.id,
+          fromStatus: "CONFIRMED",
+          toStatus: "COMPLETED",
+          eventType: "TRANSITION",
+          actorId: userId,
+          actorRole: "SYSTEM",
+          bookingVersion: 1,
+          reasonCode: "TEST_VISIT_COMPLETE",
+          source: "integration-test",
+        },
+      });
+    });
+
+    // Slot referenced only by SlotHold.inventoryId (Booking points to withBooking.id).
+    const withHold = await db.slotInventory.create({
       data: {
-        userId,
         outletId,
-        inventoryId: withEvent.id,
-        partySize: 2,
-        status: "COMPLETED",
-        idempotencyKey: `ret-ev-${runId}`,
-        slotTime: withEvent.startsAt,
+        startsAt: new Date(fortyDaysAgo.getTime() + 14 * 1_800_000),
+        totalCovers: 10,
+        onlineCap: 8,
       },
     });
-    await db.bookingEvent.create({
-      data: {
-        bookingId: bookingWithEvent.id,
-        fromStatus: "CONFIRMED",
-        toStatus: "COMPLETED",
-        actorId: userId,
-        reasonCode: "TEST_VISIT_COMPLETE",
-        source: "integration-test",
-      },
+    expiredWithHoldId = withHold.id;
+    await db.$transaction(async (tx) => {
+      const holdBooking = await tx.booking.create({
+        data: {
+          bookingCode: generateBookingCode(),
+          userId,
+          outletId,
+          inventoryId: withBooking.id,
+          bookingKind: "INSTANT_FREE",
+          partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
+          status: "HELD",
+          idempotencyKey: `ret-hold-${runId}`,
+          slotTime: withHold.startsAt,
+        },
+      });
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: holdBooking.id,
+          fromStatus: null,
+          toStatus: "HELD",
+          eventType: "TRANSITION",
+          actorId: userId,
+          actorRole: "DINER",
+          bookingVersion: 1,
+          reasonCode: "TEST_HOLD_FIXTURE",
+          source: "retention-test",
+        },
+      });
+      await tx.slotHold.create({
+        data: {
+          bookingId: holdBooking.id,
+          inventoryId: withHold.id,
+          userId,
+          covers: 2,
+          expiresAt: new Date(now.getTime() - 10 * 86_400_000),
+          maxExpiresAt: new Date(now.getTime() - 9 * 86_400_000),
+        },
+      });
     });
 
     const withHeld = await db.slotInventory.create({
@@ -218,6 +302,7 @@ describe("SlotInventory retention", () => {
           in: [
             expiredWithBookingId,
             expiredWithEventId,
+            expiredWithHoldId,
             expiredWithHeldId,
             expiredWithBookedId,
             recentUnreferencedId,
@@ -229,6 +314,7 @@ describe("SlotInventory retention", () => {
     const preservedIds = preserved.map((row) => row.id);
     expect(preservedIds).toContain(expiredWithBookingId);
     expect(preservedIds).toContain(expiredWithEventId);
+    expect(preservedIds).toContain(expiredWithHoldId);
     expect(preservedIds).toContain(expiredWithHeldId);
     expect(preservedIds).toContain(expiredWithBookedId);
     expect(preservedIds).toContain(recentUnreferencedId);

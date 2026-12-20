@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BookingStatus, PrismaClient } from "@prisma/client";
 import { seedDatabase } from "../../prisma/seed.js";
+import { generateBookingCode } from "../../../booking-engine/src/index.js";
 
 const db = new PrismaClient();
 const suffix = `${Date.now()}`;
@@ -53,15 +54,36 @@ beforeAll(async () => {
   userId = user.id;
   outletId = outlet.id;
   inventoryId = inventory.id;
-  const booking = await db.booking.create({
-    data: {
-      userId,
-      outletId,
-      inventoryId,
-      partySize: 2,
-      idempotencyKey: `integration-${suffix}`,
-      slotTime,
-    },
+  const booking = await db.$transaction(async (tx) => {
+    const created = await tx.booking.create({
+      data: {
+        bookingCode: generateBookingCode(),
+        userId,
+        outletId,
+        inventoryId,
+        bookingKind: "INSTANT_FREE",
+        partySize: 2,
+        turnMinutes: 90,
+        freeCancelHours: 24,
+        cancellationPolicySnapshot: "Free cancellation up to 2 hours before.",
+        idempotencyKey: `integration-${suffix}`,
+        slotTime,
+      },
+    });
+    await tx.bookingEvent.create({
+      data: {
+        bookingId: created.id,
+        fromStatus: null,
+        toStatus: "HELD",
+        eventType: "TRANSITION",
+        actorId: userId,
+        actorRole: "DINER",
+        bookingVersion: 1,
+        reasonCode: "TEST_FIXTURE",
+        source: "integration-test",
+      },
+    });
+    return created;
   });
   bookingId = booking.id;
 });
@@ -108,10 +130,15 @@ describe("M1 database integrity and seed", () => {
     await expect(
       db.booking.create({
         data: {
+          bookingCode: generateBookingCode(),
           userId,
           outletId,
           inventoryId,
+          bookingKind: "INSTANT_FREE",
           partySize: 0,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
           idempotencyKey: `bad-party-${suffix}`,
           slotTime: new Date(Date.now() + 86_400_000),
         },
@@ -123,10 +150,15 @@ describe("M1 database integrity and seed", () => {
     await expect(
       db.booking.create({
         data: {
+          bookingCode: generateBookingCode(),
           userId,
           outletId,
           inventoryId,
+          bookingKind: "INSTANT_FREE",
           partySize: 21,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
           idempotencyKey: `party-21-${suffix}`,
           slotTime: new Date(Date.now() + 86_400_000),
         },
@@ -155,10 +187,15 @@ describe("M1 database integrity and seed", () => {
     await expect(
       db.booking.create({
         data: {
+          bookingCode: generateBookingCode(),
           userId,
           outletId,
           inventoryId,
+          bookingKind: "INSTANT_FREE",
           partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
           idempotencyKey: `integration-${suffix}`,
           slotTime: new Date(Date.now() + 86_400_000),
         },
@@ -171,6 +208,7 @@ describe("M1 database integrity and seed", () => {
       key: `key-${suffix}`,
       userId,
       requestHash: "fixture-hash",
+      status: "COMPLETED",
       expiresAt: new Date(Date.now() + 60_000),
     };
     await db.idempotencyKey.create({ data: record });
@@ -197,10 +235,13 @@ describe("M1 database integrity and seed", () => {
     const event = await db.bookingEvent.create({
       data: {
         bookingId,
-        fromStatus: null,
+        fromStatus: "HELD",
         toStatus: "HELD",
+        eventType: "NOTE",
         actorId: userId,
-        reasonCode: "TEST_FIXTURE",
+        actorRole: "SYSTEM",
+        bookingVersion: 1,
+        reasonCode: "TEST_FIXTURE_NOTE",
         source: "integration-test",
       },
     });

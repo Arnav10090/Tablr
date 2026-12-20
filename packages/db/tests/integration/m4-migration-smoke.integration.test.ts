@@ -156,13 +156,22 @@ describe("M4.1 migration smoke test on active HELD and PAYMENT_PENDING rows", ()
       orderBy: { id: "asc" },
       select: {
         id: true,
+        bookingCode: true,
         status: true,
         partySize: true,
         version: true,
         cancellationPolicySnapshot: true,
       },
     });
-    expect(bookings).toEqual([
+    expect(
+      bookings.map((row) => ({
+        id: row.id,
+        status: row.status,
+        partySize: row.partySize,
+        version: row.version,
+        cancellationPolicySnapshot: row.cancellationPolicySnapshot,
+      })),
+    ).toEqual([
       {
         id: "b-held",
         status: "HELD",
@@ -178,6 +187,17 @@ describe("M4.1 migration smoke test on active HELD and PAYMENT_PENDING rows", ()
         cancellationPolicySnapshot: policy,
       },
     ]);
+    for (const row of bookings) {
+      expect(row.bookingCode).toMatch(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/);
+    }
+    const droppedCols = await smokeClient.$queryRaw<{ column_name: string }[]>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'Booking'
+        AND column_name IN ('holdExpiresAt', 'partnerDeadlineAt')
+    `;
+    expect(droppedCols).toEqual([]);
 
     const refunded = await smokeClient.refund.findUniqueOrThrow({
       where: { id: "ref-1" },

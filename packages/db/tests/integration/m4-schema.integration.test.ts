@@ -24,17 +24,38 @@ async function createBookingFixture(
   const slotTime = new Date(
     Date.UTC(2027, 2, 10, 13, 30, 0) + bookingCounter * 60_000,
   );
-  return db.booking.create({
-    data: {
-      userId,
-      outletId,
-      inventoryId,
-      partySize,
-      status,
-      idempotencyKey: `m4-bk-${runId}-${bookingCounter}`,
-      slotTime,
-      bookingCode: generateBookingCode(),
-    },
+  return db.$transaction(async (tx) => {
+    const booking = await tx.booking.create({
+      data: {
+        userId,
+        outletId,
+        inventoryId,
+        bookingKind:
+          status === "PAYMENT_PENDING" ? "INSTANT_DEPOSIT" : "INSTANT_FREE",
+        partySize,
+        turnMinutes: 90,
+        freeCancelHours: 24,
+        cancellationPolicySnapshot: "Free cancellation up to 2 hours before.",
+        status,
+        idempotencyKey: `m4-bk-${runId}-${bookingCounter}`,
+        slotTime,
+        bookingCode: generateBookingCode(),
+      },
+    });
+    await tx.bookingEvent.create({
+      data: {
+        bookingId: booking.id,
+        fromStatus: null,
+        toStatus: status,
+        eventType: "TRANSITION",
+        actorId: userId,
+        actorRole: "DINER",
+        bookingVersion: 1,
+        reasonCode: "TEST_FIXTURE",
+        source: "m4-schema-test",
+      },
+    });
+    return booking;
   });
 }
 
@@ -114,6 +135,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
         endpoint: "POST:/v1/bookings/holds",
         key: sharedKey,
         requestHash: "hash-a-holds",
+        status: "COMPLETED",
         expiresAt,
       },
     });
@@ -123,6 +145,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
         endpoint: "POST:/v1/bookings/holds",
         key: sharedKey,
         requestHash: "hash-b-holds",
+        status: "COMPLETED",
         expiresAt,
       },
     });
@@ -134,6 +157,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
         endpoint: "POST:/v1/bookings",
         key: sharedKey,
         requestHash: "hash-a-confirm",
+        status: "COMPLETED",
         expiresAt,
       },
     });
@@ -146,6 +170,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
           endpoint: "POST:/v1/bookings/holds",
           key: sharedKey,
           requestHash: "hash-a-dup",
+          status: "COMPLETED",
           expiresAt,
         },
       }),
@@ -314,19 +339,6 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
 
   it("restricts deleting a Booking that has BookingEvent or Payment rows (ON DELETE RESTRICT)", async () => {
     const bkWithEvent = await createBookingFixture();
-    await db.bookingEvent.create({
-      data: {
-        bookingId: bkWithEvent.id,
-        fromStatus: null,
-        toStatus: "HELD",
-        eventType: "TRANSITION",
-        actorId: userAId,
-        actorRole: "DINER",
-        bookingVersion: 1,
-        reasonCode: "HOLD_CREATED",
-        source: "m4-schema-test",
-      },
-    });
     await expect(
       db.booking.delete({ where: { id: bkWithEvent.id } }),
     ).rejects.toThrow(/BookingEvent_bookingId_fkey|foreign key/i);
@@ -340,6 +352,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
         bookingId: bkWithPayment.id,
         amountPaise: 50000,
         currency: "INR",
+        purpose: "DEPOSIT",
         status: "CREATED",
         idempotencyKey: `m4-pay-restrict-${runId}`,
       },
@@ -361,6 +374,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
           bookingId: booking.id,
           amountPaise: 50000,
           currency: "USD",
+          purpose: "DEPOSIT",
           idempotencyKey: `m4-usd-${runId}`,
         },
       }),
@@ -373,6 +387,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
           bookingId: booking.id,
           amountPaise: 50000,
           refundedPaise: 50001,
+          purpose: "DEPOSIT",
           idempotencyKey: `m4-overref-${runId}`,
         },
       }),
@@ -383,6 +398,7 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
       data: {
         bookingId: booking.id,
         amountPaise: 50000,
+        purpose: "DEPOSIT",
         status: "PENDING",
         idempotencyKey: `m4-active-1-${runId}`,
       },
@@ -392,20 +408,24 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
         data: {
           bookingId: booking.id,
           amountPaise: 50000,
+          purpose: "DEPOSIT",
           status: "CREATED",
           idempotencyKey: `m4-active-2-${runId}`,
         },
       }),
     ).rejects.toThrow();
 
-    // PARTIALLY_REFUNDED works cleanly in DB on a separate booking.
+    // PARTIALLY_REFUNDED works cleanly in DB on a separate booking (with captured fields).
     const bkPartial = await createBookingFixture(userAId, "CONFIRMED");
     const partialPayment = await db.payment.create({
       data: {
         bookingId: bkPartial.id,
         amountPaise: 10101,
         refundedPaise: 5051,
+        purpose: "DEPOSIT",
         status: "PARTIALLY_REFUNDED",
+        gatewayPaymentId: `gw_pay_partial_${runId}`,
+        capturedAt: new Date("2027-03-10T10:00:00.000Z"),
         idempotencyKey: `m4-partial-${runId}`,
       },
     });
@@ -416,8 +436,16 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
     // Ambiguous characters rejected by Booking_bookingCode_format_check.
     await expect(
       db.$executeRaw`
-        INSERT INTO "Booking" ("id", "userId", "outletId", "inventoryId", "partySize", "idempotencyKey", "slotTime", "bookingCode")
-        VALUES (${`bad-code-${runId}`}, ${userAId}, ${outletId}, ${inventoryId}, 2, ${`bad-code-k-${runId}`}, ${new Date("2027-03-11T13:30:00Z")}, '0O1IL234')
+        INSERT INTO "Booking" (
+          "id", "userId", "outletId", "inventoryId", "bookingKind", "partySize",
+          "turnMinutes", "freeCancelHours", "cancellationPolicySnapshot",
+          "idempotencyKey", "slotTime", "bookingCode"
+        )
+        VALUES (
+          ${`bad-code-${runId}`}, ${userAId}, ${outletId}, ${inventoryId}, 'INSTANT_FREE', 2,
+          90, 24, 'Policy',
+          ${`bad-code-k-${runId}`}, ${new Date("2027-03-11T13:30:00Z")}, '0O1IL234'
+        )
       `,
     ).rejects.toThrow();
 
@@ -425,10 +453,15 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
     await expect(
       db.booking.create({
         data: {
+          bookingCode: generateBookingCode(),
           userId: userAId,
           outletId,
           inventoryId,
+          bookingKind: "INSTANT_FREE",
           partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
           modificationCount: 3,
           idempotencyKey: `bad-mod-${runId}`,
           slotTime: new Date("2027-03-11T14:00:00Z"),
@@ -440,10 +473,15 @@ describe("M4.1 schema foundation, constraints, and UTC clock", () => {
     await expect(
       db.booking.create({
         data: {
+          bookingCode: generateBookingCode(),
           userId: userAId,
           outletId,
           inventoryId,
+          bookingKind: "INSTANT_FREE",
           partySize: 2,
+          turnMinutes: 90,
+          freeCancelHours: 24,
+          cancellationPolicySnapshot: "Policy",
           specialRequests: "x".repeat(201),
           idempotencyKey: `bad-req-${runId}`,
           slotTime: new Date("2027-03-11T14:30:00Z"),
