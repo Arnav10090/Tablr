@@ -34,7 +34,9 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 
 ## M0/M1/M2 verification checkpoint
 
-`pnpm ci:local` completed with exit code 0 after recreating only `tablr_ci_local`. Output summary: frozen install succeeded; typecheck and lint exited 0; Prettier said “All matched files use Prettier code style!”; no-op scan checked 5 manifests; audit said “No known vulnerabilities found”; secret scan checked 95 tracked files and full Git history; unit tests passed (5 files, 13 tests); Prisma validated; all 7 migrations applied; seed ran twice and reported 3 cities/60 outlets each time; integration tests passed (1 file, 12 tests); production build generated 11 routes; Playwright passed 12 tests including dish/collection search, URL crawlability/noindex, 20-sample p95 gates and axe on home/search/city; JS budget was 112,525 gzip bytes of 174,080; parity check said all 18 commands match.
+`pnpm ci:local` completed with exit code 0 after recreating only `tablr_ci_local`. Output summary: frozen install succeeded; typecheck and lint exited 0; Prettier said “All matched files use Prettier code style!”; no-op scan checked 5 manifests; audit said “No known vulnerabilities found”; the CI run's secret scan checked 95 tracked files and full Git history; unit tests passed (5 files, 13 tests); Prisma validated; all 7 migrations applied; seed ran twice and reported 3 cities/60 outlets each time; integration tests passed (1 file, 12 tests); production build generated 11 routes; Playwright passed 12 tests including dish/collection search, URL crawlability/noindex, 20-sample p95 gates and axe on home/search/city; JS budget was 112,525 gzip bytes of 174,080; parity check said all 18 commands match.
+
+After the final M2 commit, `pnpm secret:scan` exited 0 with “Secret scan passed: 100 tracked files and full Git history checked.”
 
 CI requirements and local gates are complete. GitHub Actions has not run because no Git remote is configured in this workspace. M0 is complete against local CI parity; obtain the first hosted run when publishing the repository.
 

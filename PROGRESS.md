@@ -21,7 +21,7 @@ This file records implemented milestones and verification output. M3 remains sto
 | `pnpm format:check`              | Exit 0; “All matched files use Prettier code style!”                                                                                            |
 | `pnpm check:noop-scripts`        | Exit 0; checked 5 package manifests, no placeholders.                                                                                           |
 | `pnpm audit --audit-level high`  | Exit 0; “No known vulnerabilities found”.                                                                                                       |
-| `pnpm secret:scan`               | Exit 0 after commits; 95 tracked files and full Git history checked with no matches.                                                            |
+| `pnpm secret:scan`               | Exit 0 after final M2 commit; 100 tracked files and full Git history checked with no matches.                                                   |
 | `pnpm test`                      | Exit 0; 5 files, 13 tests passed.                                                                                                               |
 | Prisma validate                  | Exit 0; schema valid (Prisma prints a config deprecation notice).                                                                               |
 | `pnpm db:migrate:deploy`         | Exit 0; all 7 migrations applied to clean CI-local DB.                                                                                          |
@@ -35,7 +35,7 @@ This file records implemented milestones and verification output. M3 remains sto
 
 These ran locally against Docker PostgreSQL 16/Redis, using a clean isolated `tablr_ci_local` database. GitHub Actions itself has not run yet.
 
-The repository is on `main` with two conventional commits: `feat(discovery): harden foundation and add discovery` and `chore(repo): ignore generated TypeScript build state`. `.env` and `*.tsbuildinfo` are ignored. The committed full-history-equivalent secret scan passed. No Git remote is configured, so the GitHub Gitleaks action itself has not run yet.
+The repository is on `main` with four conventional commits, including `feat(discovery): expand search and complete M2`. `.env` and `*.tsbuildinfo` are ignored. The committed full-history-equivalent secret scan passed. No Git remote is configured, so the GitHub Gitleaks action itself has not run yet.
 
 ## PRD requirement IDs
 
