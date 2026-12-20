@@ -11,3 +11,4 @@ redis-data
 volumes
 test-results
 playwright-report
+*.tsbuildinfo
