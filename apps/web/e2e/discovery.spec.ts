@@ -25,6 +25,48 @@ test("search by cuisine shows matching restaurants", async ({ page }) => {
   );
 });
 
+test("dish and collection queries search seeded listing data", async ({
+  page,
+}) => {
+  await page.goto("/search?city=nagpur&q=misal");
+  await expect(page.locator(".restaurant-card").first()).toContainText(
+    "Maharashtrian",
+  );
+  await page.goto("/search?city=nagpur&q=weeknight");
+  await expect(page.locator(".restaurant-card").first()).toBeVisible();
+});
+
+test("autocomplete API stays within its p95 budget", async ({ request }) => {
+  const durations: number[] = [];
+  for (let index = 0; index < 20; index += 1) {
+    const start = performance.now();
+    const response = await request.get(
+      "/api/v1/restaurants/autocomplete?city=nagpur&q=misal",
+    );
+    expect(response.ok()).toBe(true);
+    durations.push(performance.now() - start);
+  }
+  durations.sort((a, b) => a - b);
+  expect(durations[Math.ceil(durations.length * 0.95) - 1]).toBeLessThan(200);
+});
+
+test("discovery availability query stays within its p95 budget", async ({
+  request,
+}) => {
+  const date = istDate();
+  const durations: number[] = [];
+  for (let index = 0; index < 20; index += 1) {
+    const start = performance.now();
+    const response = await request.get(
+      `/api/v1/restaurants/search?city=nagpur&date=${date}&time=19%3A00&partySize=2`,
+    );
+    expect(response.ok()).toBe(true);
+    durations.push(performance.now() - start);
+  }
+  durations.sort((a, b) => a - b);
+  expect(durations[Math.ceil(durations.length * 0.95) - 1]).toBeLessThan(300);
+});
+
 test("date and party size return only available outlets", async ({ page }) => {
   await page.goto(
     `/search?city=nagpur&date=${istDate()}&time=19%3A00&partySize=2`,
@@ -48,6 +90,19 @@ test("shareable query URL reproduces the same results", async ({ page }) => {
   await expect(page.locator(".restaurant-card h2").first()).toHaveText(
     firstResult,
   );
+});
+
+test("filter URLs are crawlable but marked noindex", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/search?city=nagpur&price=budget");
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+    "content",
+    /noindex/,
+  );
+  const robots = await request.get("/robots.txt");
+  expect(await robots.text()).not.toContain("Disallow: /search");
 });
 
 test("empty search offers ways to relax filters", async ({ page }) => {

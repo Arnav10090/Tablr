@@ -24,6 +24,7 @@ export type RestaurantCard = {
   priceForTwoPaise: number;
   rating: number;
   ratingCount: number;
+  distanceKm: number;
   photo: string;
   cuisines: string[];
   offer: string | null;
@@ -99,11 +100,16 @@ const hinglishAliases: Record<string, string> = {
   dosa: "South Indian",
   dosha: "South Indian",
   "masala dosa": "South Indian",
+  idli: "South Indian",
+  uttapam: "South Indian",
   biriyani: "Indian",
   biryani: "Indian",
   chole: "North Indian",
   chhole: "North Indian",
   paneer: "North Indian",
+  "misal pav": "Maharashtrian",
+  "vada pav": "Maharashtrian",
+  poha: "Maharashtrian",
   chinese: "asian",
   "south indian": "south indian",
   "north indian": "north indian",
@@ -176,6 +182,8 @@ export class PostgresSearchService implements SearchService {
       OR similarity(lower(o.name), lower(${query})) > 0.12
       OR similarity(lower(o.locality), lower(${query})) > 0.12
       OR similarity(lower(coalesce(cuisine_names.names,'')), lower(${query})) > 0.12
+      OR EXISTS (SELECT 1 FROM "MenuPhoto" mp WHERE mp."outletId"=o.id AND (to_tsvector('simple', mp.alt) @@ plainto_tsquery('simple', ${query}) OR similarity(lower(mp.alt),lower(${query})) > 0.12))
+      OR EXISTS (SELECT 1 FROM "OutletCollection" x JOIN "Collection" cl ON cl.id=x."collectionId" WHERE x."outletId"=o.id AND (to_tsvector('simple', cl.title) @@ plainto_tsquery('simple', ${query}) OR similarity(lower(cl.title),lower(${query})) > 0.12))
     )`
       : Prisma.empty;
     const order =
@@ -194,7 +202,8 @@ export class PostgresSearchService implements SearchService {
       WITH listing AS (
         SELECT o.*, c.slug AS city_slug, p.url AS photo_url, cuisine_names.names AS cuisine_names,
           (SELECT f.title FROM "Offer" f WHERE f."outletId"=o.id AND f.active=true AND f."endsAt">now() ORDER BY f."percentOff" DESC NULLS LAST LIMIT 1) AS offer_title,
-          CASE WHEN ${query} = '' THEN 0::real ELSE greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query}))) END AS relevance
+          CASE WHEN ${query} = '' THEN 0::real ELSE greatest(similarity(lower(o.name),lower(${query})), similarity(lower(o.locality),lower(${query})), similarity(lower(coalesce(cuisine_names.names,'')),lower(${query}))) END AS relevance,
+          round((sqrt(power(o.latitude - CASE c.slug WHEN 'nagpur' THEN 21.1458 WHEN 'pune' THEN 18.5204 ELSE 19.076 END, 2) + power((o.longitude - CASE c.slug WHEN 'nagpur' THEN 79.0882 WHEN 'pune' THEN 73.8567 ELSE 72.8777 END) * 0.93, 2)) * 111)::numeric, 1)::float AS distance_km
         FROM "Outlet" o
         JOIN "City" c ON c.id=o."cityId"
         LEFT JOIN LATERAL (SELECT url FROM "Photo" WHERE "outletId"=o.id ORDER BY "sortOrder" LIMIT 1) p ON true
@@ -202,7 +211,7 @@ export class PostgresSearchService implements SearchService {
         WHERE c.slug=${input.city} AND o.status='LIVE'
         ${textSearch} ${cuisine} ${priceFilter} ${offer} ${rating} ${distance} ${amenities} ${availability}
       )
-      SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating,
+      SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating, listing.distance_km AS "distanceKm",
         listing."ratingCount", coalesce(listing.photo_url,'/placeholders/dining.svg') AS photo,
         string_to_array(coalesce(listing.cuisine_names,''), ', ') AS cuisines, listing.offer_title AS offer,
         count(*) OVER()::int AS total
@@ -222,6 +231,7 @@ export class PostgresSearchService implements SearchService {
         priceForTwoPaise: row.priceForTwoPaise,
         rating: row.rating,
         ratingCount: row.ratingCount,
+        distanceKm: row.distanceKm,
         photo: row.photo,
         cuisines: row.cuisines,
         offer: row.offer,
@@ -246,6 +256,20 @@ export class PostgresSearchService implements SearchService {
       UNION ALL
       (SELECT cu.name AS label, 'cuisine' AS kind, similarity(lower(cu.name),lower(${query})) AS score
        FROM "Cuisine" cu WHERE cu.name % ${query} OR cu.name ILIKE ${`%${query}%`} ORDER BY score DESC LIMIT 4)
+      UNION ALL
+      (SELECT o.locality AS label, 'locality' AS kind, similarity(lower(o.locality),lower(${query})) AS score
+       FROM "Outlet" o JOIN "City" c ON c.id=o."cityId" WHERE c.slug=${city} AND o.status='LIVE'
+       AND (lower(o.locality) % lower(${query}) OR o.locality ILIKE ${`%${query}%`}) GROUP BY o.locality ORDER BY score DESC LIMIT 4)
+      UNION ALL
+      (SELECT dish.label, 'dish' AS kind, similarity(lower(dish.label),lower(${query})) AS score
+       FROM "MenuPhoto" mp JOIN "Outlet" o ON o.id=mp."outletId" JOIN "City" c ON c.id=o."cityId",
+       LATERAL unnest(string_to_array(mp.alt, ', ')) AS dish(label)
+       WHERE c.slug=${city} AND o.status='LIVE' AND (lower(dish.label) % lower(${query}) OR dish.label ILIKE ${`%${query}%`})
+       GROUP BY dish.label ORDER BY score DESC LIMIT 4)
+      UNION ALL
+      (SELECT cl.title AS label, 'collection' AS kind, similarity(lower(cl.title),lower(${query})) AS score
+       FROM "Collection" cl JOIN "City" c ON c.id=cl."cityId" WHERE c.slug=${city}
+       AND (lower(cl.title) % lower(${query}) OR cl.title ILIKE ${`%${query}%`}) ORDER BY score DESC LIMIT 4)
       ORDER BY score DESC LIMIT 8`);
   }
 }

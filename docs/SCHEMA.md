@@ -39,7 +39,7 @@ erDiagram
 - `BookingEvent` rows require actor, reason code and source. A PostgreSQL trigger rejects updates and deletes.
 - Offer redemptions, refunds, settlements, notification delivery state, loyalty points, and audit before/after values have dedicated records.
 - Unique indexes keep outlet photos, menu photos, service periods, tables, offers and reviews from duplicating across repeated seed runs.
-- GIN trigram indexes support typo tolerant matches for outlet and cuisine names; city/status and outlet/time indexes support discovery and availability lookups.
+- GIN trigram indexes support typo tolerant matches for outlet, locality, cuisine, menu-dish and collection names; city/status and outlet/time indexes support discovery and availability lookups.
 
 ## Time handling
 

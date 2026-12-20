@@ -46,6 +46,16 @@ const cuisines = [
   "North Indian",
   "South Indian",
 ];
+const sampleDishes: Record<string, string> = {
+  Indian: "paneer tikka, biryani, chole bhature",
+  Asian: "hakka noodles, manchurian, fried rice",
+  Italian: "pizza, pasta, risotto",
+  Cafe: "coffee, sandwich, cake",
+  Maharashtrian: "misal pav, vada pav, poha",
+  Mediterranean: "hummus, falafel, pita",
+  "North Indian": "paneer tikka, butter chicken, chole bhature",
+  "South Indian": "dosa, idli, uttapam",
+};
 const amenities = [
   "Family friendly",
   "Outdoor seating",
@@ -189,11 +199,11 @@ export async function seedDatabase(db: PrismaClient = prisma): Promise<void> {
     });
     await db.menuPhoto.upsert({
       where: { outletId: outlet.id },
-      update: {},
+      update: { alt: sampleDishes[cuisineName] ?? "local specialties" },
       create: {
         outletId: outlet.id,
         url: `/placeholders/${cuisineSlug}.svg`,
-        alt: `${restaurantName} sample menu placeholder`,
+        alt: sampleDishes[cuisineName] ?? "local specialties",
       },
     });
     for (const [n, name] of ["Lunch", "Dinner"].entries())

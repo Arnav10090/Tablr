@@ -5,8 +5,8 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
-      allow: ["/", "/nagpur/", "/pune/", "/mumbai/", "/cuisine/"],
-      disallow: ["/api/", "/search?"],
+      allow: ["/", "/search", "/nagpur/", "/pune/", "/mumbai/", "/cuisine/"],
+      disallow: ["/api/"],
     },
     sitemap: `${base}/sitemap.xml`,
   };

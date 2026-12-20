@@ -1,6 +1,8 @@
 import Link from "next/link";
 import Image from "next/image";
-import { SearchAutocomplete } from "@/components/search-autocomplete";
+import { RecentlyViewed } from "@/components/recently-viewed";
+import { HomeSearchForm } from "@/components/home-search-form";
+import { TrackedRestaurantLink } from "@/components/tracked-restaurant-link";
 import { searchService } from "@/lib/discovery/services";
 import { db } from "@tablr/db";
 
@@ -55,18 +57,7 @@ export default async function Home() {
           Make room for a great meal.
         </h1>
         <p>Find a table at the places you’ll love.</p>
-        <form action="/search" className="home-search">
-          <label>
-            City
-            <select name="city" defaultValue="nagpur">
-              <option value="nagpur">Nagpur</option>
-              <option value="pune">Pune</option>
-              <option value="mumbai">Mumbai</option>
-            </select>
-          </label>
-          <SearchAutocomplete city="nagpur" />
-          <button className="primary-button">Search</button>
-        </form>
+        <HomeSearchForm />
       </section>
       <section className="occasion-shortcuts" aria-label="Plan by occasion">
         {[
@@ -83,12 +74,12 @@ export default async function Home() {
       <section className="home-cards">
         <article>
           <h2>Good to see you again</h2>
-          <p>Your upcoming bookings will appear here.</p>
+          <p>Your next booking will appear here after you reserve a table.</p>
           <Link href="/search?city=nagpur">Find a table</Link>
         </article>
         <article>
           <h2>Recently viewed</h2>
-          <p>Places you visit will be easy to find here.</p>
+          <RecentlyViewed />
           <Link href="/nagpur/restaurants">Browse Nagpur</Link>
         </article>
       </section>
@@ -100,7 +91,12 @@ export default async function Home() {
         </div>
         <div className="trending-links">
           {trending.items.slice(0, 4).map((place) => (
-            <Link key={place.id} href={`/restaurant/${place.slug}`}>
+            <TrackedRestaurantLink
+              key={place.id}
+              href={`/restaurant/${place.slug}`}
+              outletId={place.id}
+              name={place.name}
+            >
               <Image
                 src={place.photo}
                 alt=""
@@ -113,7 +109,7 @@ export default async function Home() {
               <small>
                 {place.locality} · ★ {place.rating.toFixed(1)}
               </small>
-            </Link>
+            </TrackedRestaurantLink>
           ))}
         </div>
       </section>

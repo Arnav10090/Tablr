@@ -40,4 +40,4 @@ Execution Time: 0.501 ms
 Buffers: shared hit=293
 ```
 
-The plan uses the composite outlet/start-time index and the blocked-date unique index. At this seed size, the recorded database execution was 0.501 ms. This is a single-query plan, not a statistically meaningful end-to-end p95 benchmark; the 300 ms and 200 ms targets remain the release budgets. The CI JS budget check measured home initial JavaScript at 111,974 gzip bytes.
+The plan uses the composite outlet/start-time index and the blocked-date unique index. At this seed size, the recorded database execution was 0.501 ms. Playwright performs 20 serial HTTP samples each for autocomplete and date/party availability and fails if measured p95 reaches 200 ms or 300 ms, respectively. This is a local seeded-data gate rather than a production-load benchmark. The CI JS budget check measured home initial JavaScript at 112,525 gzip bytes.

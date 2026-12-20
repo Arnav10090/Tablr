@@ -34,25 +34,25 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 
 ## M0/M1/M2 verification checkpoint
 
-`pnpm ci:local` completed with exit code 0 after recreating only `tablr_ci_local`. Output summary: frozen install succeeded; typecheck and lint exited 0; Prettier said “All matched files use Prettier code style!”; no-op scan checked 5 manifests; audit said “No known vulnerabilities found”; secret scan passed; unit tests passed (5 files, 13 tests); Prisma validated; all 6 migrations applied; seed ran twice and reported 3 cities/60 outlets each time; integration tests passed (1 file, 12 tests); production build generated 11 routes; Playwright passed 8 tests including axe on home/search/city; JS budget was 111,974 gzip bytes of 174,080; parity check said all 18 commands match.
+`pnpm ci:local` completed with exit code 0 after recreating only `tablr_ci_local`. Output summary: frozen install succeeded; typecheck and lint exited 0; Prettier said “All matched files use Prettier code style!”; no-op scan checked 5 manifests; audit said “No known vulnerabilities found”; secret scan checked 95 tracked files and full Git history; unit tests passed (5 files, 13 tests); Prisma validated; all 7 migrations applied; seed ran twice and reported 3 cities/60 outlets each time; integration tests passed (1 file, 12 tests); production build generated 11 routes; Playwright passed 12 tests including dish/collection search, URL crawlability/noindex, 20-sample p95 gates and axe on home/search/city; JS budget was 112,525 gzip bytes of 174,080; parity check said all 18 commands match.
 
 CI requirements and local gates are complete. GitHub Actions has not run because no Git remote is configured in this workspace. M0 is complete against local CI parity; obtain the first hosted run when publishing the repository.
 
 ### Discovery requirement status
 
-| Requirement            | Status   | Evidence / remaining work                                                                                                                                                                             |
-| ---------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DIS-01                 | Partial  | City selector, search, shortcuts, trending, offers and collections exist. Recently viewed and upcoming-booking cards are still placeholders pending client history and booking/account work.          |
-| DIS-02                 | Partial  | PostgreSQL FTS/trigram, cuisine aliases and keyboard autocomplete work. Dish/locality/collection autocomplete coverage and the full PRD query surface remain to be completed.                         |
-| DIS-03                 | Complete | SQL availability filters by city/date/time/party size and returns the next three slots; Playwright date/party-size test passes.                                                                       |
-| DIS-04                 | Complete | Cuisine, price, rating, distance, offer and amenity filters are in URL-backed search.                                                                                                                 |
-| DIS-05                 | Complete | Relevance, rating, distance, price, popularity and offer sorts are supported by the service and API.                                                                                                  |
-| DIS-06 (P1)            | Open     | Map and clustered pins are not included in this P0 review checkpoint.                                                                                                                                 |
-| DIS-07                 | Partial  | Cards include local image, name, cuisines, locality, rating, cost, offer, next slots and wishlist control. Distance and rating-count presentation plus restaurant detail destinations need follow-up. |
-| DIS-08                 | Partial  | 20 item pagination and URL page state work. Skeleton loaders are not implemented; native browser scroll restoration is relied on for Back.                                                            |
-| DIS-09                 | Complete | Empty state and relaxed-filter suggestions render; Playwright covers the empty state.                                                                                                                 |
-| DIS-10                 | Complete | Search/filter state is URL-backed, canonical metadata is present, and filter combinations are noindex. Shareable URL Playwright test passes.                                                          |
-| SEO city/cuisine pages | Complete | Server-rendered city and cuisine landing pages, sitemap and robots routes are present; axe covers city landing page.                                                                                  |
+| Requirement            | Status   | Evidence / remaining work                                                                                                                                                                                 |
+| ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DIS-01                 | Partial  | City selector, search, shortcuts, trending, offers, collections and browser-local recently viewed are present. The upcoming-booking card is a signed-out placeholder until account/booking work exists.   |
+| DIS-02                 | Complete | Search/autocomplete cover restaurant, cuisine, dish, locality and collection names with FTS/trigram typo tolerance and common Hinglish aliases. Playwright checks the 20-request autocomplete p95 budget. |
+| DIS-03                 | Complete | SQL availability filters by city/date/time/party size and returns the next three slots; Playwright date/party-size test passes.                                                                           |
+| DIS-04                 | Complete | Cuisine, price, rating, distance, offer and amenity filters are in URL-backed search.                                                                                                                     |
+| DIS-05                 | Complete | Relevance, rating, distance, price, popularity and offer sorts are supported by the service and API.                                                                                                      |
+| DIS-06 (P1)            | Open     | Map and clustered pins are not included in this P0 review checkpoint.                                                                                                                                     |
+| DIS-07                 | Complete | Cards include local image, name, cuisines, locality, approximate city-center distance, rating and count, cost, offer, next slots and wishlist control.                                                    |
+| DIS-08                 | Complete | 20 item URL-backed pagination, a route loading skeleton and Next/browser scroll restoration on Back are present.                                                                                          |
+| DIS-09                 | Complete | Empty state and relaxed-filter suggestions render; Playwright covers the empty state.                                                                                                                     |
+| DIS-10                 | Complete | Search/filter state is URL-backed, canonical metadata is present, and filter combinations are noindex. Shareable URL Playwright test passes.                                                              |
+| SEO city/cuisine pages | Complete | Server-rendered city and cuisine landing pages, sitemap and robots routes are present; axe covers city landing page.                                                                                      |
 
 ### Required database invariants and exact test names
 
@@ -79,8 +79,8 @@ The invariant and generator tests are in `packages/db/tests/integration/schema.i
 
 ## Deviations and open questions
 
-- M2 remains open for review because DIS-01 and DIS-02 are partial, DIS-07 and DIS-08 have the noted presentation/loading gaps, and DIS-06 is P1 and omitted. Decide whether these gaps belong in this milestone or M3/M6 before merging.
-- Wishlist is browser-local only. Upcoming bookings require the later account/booking work.
+- M2 is ready for review. DIS-01's upcoming-booking card is a signed-out placeholder because account and booking data are not available until later milestones. DIS-06 is P1 and omitted under the P0-first convention.
+- Wishlist and recently viewed are browser-local. Upcoming bookings require the later account/booking work.
 - Search distance currently uses a city-center coordinate approximation; there is no geospatial index or map view.
 - End-to-end p95 has not been measured under representative production load. `docs/PERF.md` records the seeded SQL plan and performance targets.
 - GitHub Actions is configured but cannot be triggered from this workspace because no remote is configured. The exact command parity and full local workflow passed.

@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { FavoriteButton } from "./favorite-button";
 import type { RestaurantCard, SearchPage } from "@/lib/discovery/services";
+import { TrackedRestaurantLink } from "./tracked-restaurant-link";
 
 function formatRupees(paise: number): string {
   return new Intl.NumberFormat("en-IN", {
@@ -22,10 +23,12 @@ function timeInIst(iso: string): string {
 function RestaurantCardView({ item }: { item: RestaurantCard }) {
   return (
     <article className="restaurant-card">
-      <Link
+      <TrackedRestaurantLink
         href={`/restaurant/${item.slug}`}
         className="restaurant-photo-link"
         aria-label={`View ${item.name}`}
+        outletId={item.id}
+        name={item.name}
       >
         <Image
           src={item.photo}
@@ -35,11 +38,17 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
           loading="lazy"
           unoptimized
         />
-      </Link>
+      </TrackedRestaurantLink>
       <div className="restaurant-info">
         <div className="card-title-row">
           <h2>
-            <Link href={`/restaurant/${item.slug}`}>{item.name}</Link>
+            <TrackedRestaurantLink
+              href={`/restaurant/${item.slug}`}
+              outletId={item.id}
+              name={item.name}
+            >
+              {item.name}
+            </TrackedRestaurantLink>
           </h2>
           <FavoriteButton outletId={item.id} name={item.name} />
         </div>
@@ -51,6 +60,7 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
           {item.ratingCount.toLocaleString("en-IN")}) ·{" "}
           {formatRupees(item.priceForTwoPaise)} for two
         </p>
+        <p>{item.distanceKm.toFixed(1)} km from city centre</p>
         {item.offer && <p className="offer-label">{item.offer}</p>}
         {item.nextSlots.length > 0 && (
           <div className="slot-row" aria-label="Next available times">
