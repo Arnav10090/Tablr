@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { SearchForm } from "@/components/search-form";
 import { RestaurantResults } from "@/components/restaurant-results";
+import {
+  formatCoordForUrl,
+  sanitizeCoordinatesForUrl,
+} from "@/lib/discovery/geo";
 import { searchService, type SearchInput } from "@/lib/discovery/services";
 
 type Query = Record<string, string | string[] | undefined>;
@@ -37,6 +42,27 @@ export default async function SearchPage({
     for (const item of Array.isArray(value) ? value : value ? [value] : [])
       params.append(key, item);
   const query = Object.fromEntries(params.entries()) as Record<string, string>;
+  const rawLat = query.lat;
+  const rawLon = query.lon;
+  if (rawLat !== undefined || rawLon !== undefined) {
+    const coarse = sanitizeCoordinatesForUrl(
+      rawLat ? Number(rawLat) : undefined,
+      rawLon ? Number(rawLon) : undefined,
+    );
+    const nextParams = new URLSearchParams(params);
+    if (!coarse) {
+      nextParams.delete("lat");
+      nextParams.delete("lon");
+      redirect(`/search?${nextParams.toString()}`);
+    }
+    const roundedLat = formatCoordForUrl(coarse.lat);
+    const roundedLon = formatCoordForUrl(coarse.lon);
+    if (rawLat !== roundedLat || rawLon !== roundedLon) {
+      nextParams.set("lat", roundedLat);
+      nextParams.set("lon", roundedLon);
+      redirect(`/search?${nextParams.toString()}`);
+    }
+  }
   const input: SearchInput = {
     city: query.city ?? "nagpur",
     q: query.q,

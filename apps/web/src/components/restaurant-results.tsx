@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { FavoriteButton } from "./favorite-button";
+import { LiveDistance } from "./live-distance";
 import type { RestaurantCard, SearchPage } from "@/lib/discovery/services";
 import { TrackedRestaurantLink } from "./tracked-restaurant-link";
 
@@ -60,12 +61,12 @@ function RestaurantCardView({ item }: { item: RestaurantCard }) {
           {item.ratingCount.toLocaleString("en-IN")}) ·{" "}
           {formatRupees(item.priceForTwoPaise)} for two
         </p>
-        {item.distanceKm !== null && (
-          <p>
-            {item.distanceKm.toFixed(1)} km from{" "}
-            {item.distanceLabel ?? "selected location"}
-          </p>
-        )}
+        <LiveDistance
+          outletLat={item.latitude}
+          outletLon={item.longitude}
+          fallbackDistanceKm={item.distanceKm}
+          fallbackLabel={item.distanceLabel}
+        />
         {item.offer && <p className="offer-label">{item.offer}</p>}
         {item.nextSlots.length > 0 && (
           <div className="slot-row" aria-label="Next available times">

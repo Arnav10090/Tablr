@@ -1,5 +1,5 @@
 import { Prisma, db } from "@tablr/db";
-import { resolveSelectedPoint } from "./geo";
+import { resolveSelectedPoint, roundCoordForSharing } from "./geo";
 import {
   createDefaultSearchCache,
   type SearchResultCache,
@@ -34,6 +34,9 @@ export type RestaurantCard = {
   ratingCount: number;
   distanceKm: number | null;
   distanceLabel: string | null;
+  /** Public venue coordinates (never user coordinates) for in-memory client distance. */
+  latitude?: number;
+  longitude?: number;
   photo: string;
   cuisines: string[];
   offer: string | null;
@@ -226,8 +229,16 @@ export class PostgresSearchService implements SearchService {
       : Prisma.empty;
     const selectedPoint = resolveSelectedPoint({
       city: input.city,
-      lat: input.lat,
-      lon: input.lon,
+      // Round incoming coordinates to 2 decimals (~1 km) before SQL Haversine so
+      // shared cache entries never encode or leak a user's precise location.
+      lat:
+        typeof input.lat === "number"
+          ? roundCoordForSharing(input.lat)
+          : undefined,
+      lon:
+        typeof input.lon === "number"
+          ? roundCoordForSharing(input.lon)
+          : undefined,
       locality: input.locality,
     });
     const haversineExpr = selectedPoint
@@ -300,6 +311,7 @@ export class PostgresSearchService implements SearchService {
         ${textSearch} ${cuisine} ${priceFilter} ${offer} ${rating} ${distance} ${amenities} ${availability}
       )
       SELECT listing.id, listing.name, listing.slug, listing.locality, listing."priceForTwoPaise", listing.rating::float AS rating,
+        listing.latitude::float8 AS latitude, listing.longitude::float8 AS longitude,
         CASE WHEN listing.distance_km_raw IS NULL THEN NULL ELSE round(listing.distance_km_raw::numeric, 1)::float END AS "distanceKm",
         listing."ratingCount", coalesce(listing.photo_url,'/placeholders/dining.svg') AS photo,
         string_to_array(coalesce(listing.cuisine_names,''), ', ') AS cuisines, listing.offer_title AS offer,
@@ -326,6 +338,8 @@ export class PostgresSearchService implements SearchService {
         ratingCount: row.ratingCount,
         distanceKm: row.distanceKm,
         distanceLabel: selectedPoint ? selectedPoint.label : null,
+        latitude: row.latitude,
+        longitude: row.longitude,
         photo: row.photo,
         cuisines: row.cuisines,
         offer: row.offer,

@@ -1,7 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { listLocalitiesForCity } from "@/lib/discovery/geo";
+import { setInMemoryUserLocation } from "@/lib/discovery/client-location";
+import {
+  formatCoordForUrl,
+  listLocalitiesForCity,
+  sanitizeCoordinatesForUrl,
+} from "@/lib/discovery/geo";
+
+function initialRoundedCoord(raw: string): string {
+  if (!raw) return "";
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return "";
+  return formatCoordForUrl(num);
+}
 
 export function LocationPicker({
   city,
@@ -15,8 +27,8 @@ export function LocationPicker({
   initialLon: string;
 }) {
   const [locality, setLocality] = useState(initialLocality);
-  const [lat, setLat] = useState(initialLat);
-  const [lon, setLon] = useState(initialLon);
+  const [lat, setLat] = useState(() => initialRoundedCoord(initialLat));
+  const [lon, setLon] = useState(() => initialRoundedCoord(initialLon));
   const [status, setStatus] = useState<string>("");
   const localities = listLocalitiesForCity(city);
 
@@ -25,6 +37,7 @@ export function LocationPicker({
     if (value) {
       setLat("");
       setLon("");
+      setInMemoryUserLocation(null);
       setStatus("");
     }
   }
@@ -37,10 +50,16 @@ export function LocationPicker({
     setStatus("Requesting location…");
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        setLat(position.coords.latitude.toFixed(6));
-        setLon(position.coords.longitude.toFixed(6));
+        const preciseLat = position.coords.latitude;
+        const preciseLon = position.coords.longitude;
+        // Keep precise coordinates strictly in client memory for distance display.
+        setInMemoryUserLocation({ lat: preciseLat, lon: preciseLon });
+        // Submit only 2-decimal rounded coordinates (~1 km) into shareable URLs.
+        const coarse = sanitizeCoordinatesForUrl(preciseLat, preciseLon);
+        setLat(coarse ? formatCoordForUrl(coarse.lat) : "");
+        setLon(coarse ? formatCoordForUrl(coarse.lon) : "");
         setLocality("");
-        setStatus("Using your current location");
+        setStatus("Using your approximate area in URL (~1 km)");
       },
       () => {
         setStatus("Location permission denied. Choose a locality instead.");

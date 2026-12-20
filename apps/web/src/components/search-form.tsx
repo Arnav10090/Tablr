@@ -1,5 +1,6 @@
 import { SearchAutocomplete } from "./search-autocomplete";
 import { LocationPicker } from "./location-picker";
+import { SearchFormShell } from "./search-form-shell";
 
 const amenityOptions = [
   "Pure veg",
@@ -21,7 +22,7 @@ export function SearchForm({
   params: URLSearchParams;
 }) {
   return (
-    <form action="/search" method="get" className="filters-form">
+    <SearchFormShell className="filters-form">
       <input type="hidden" name="city" value={city} />
       <div className="search-row">
         <SearchAutocomplete city={city} initialValue={params.get("q") ?? ""} />
@@ -148,6 +149,6 @@ export function SearchForm({
           </label>
         </div>
       </details>
-    </form>
+    </SearchFormShell>
   );
 }

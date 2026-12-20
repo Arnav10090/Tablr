@@ -9,6 +9,44 @@ export type SelectedPoint = Coordinates & {
 };
 
 const EARTH_RADIUS_KM = 6371;
+export const SHARED_COORD_DECIMALS = 2;
+
+/**
+ * Round a latitude or longitude to 2 decimal places (~1 km resolution) so
+ * shareable URLs and cache keys never retain precise user coordinates.
+ */
+export function roundCoordForSharing(value: number): number {
+  const factor = 10 ** SHARED_COORD_DECIMALS;
+  const rounded = Math.round(value * factor) / factor;
+  // Avoid -0 in serialized JSON or query strings.
+  return rounded === 0 ? 0 : rounded;
+}
+
+export function formatCoordForUrl(value: number): string {
+  return roundCoordForSharing(value).toFixed(SHARED_COORD_DECIMALS);
+}
+
+export function sanitizeCoordinatesForUrl(
+  lat?: number,
+  lon?: number,
+): Coordinates | null {
+  if (
+    typeof lat !== "number" ||
+    typeof lon !== "number" ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    return null;
+  }
+  return {
+    lat: roundCoordForSharing(lat),
+    lon: roundCoordForSharing(lon),
+  };
+}
 
 export function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;

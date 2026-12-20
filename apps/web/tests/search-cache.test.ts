@@ -161,6 +161,35 @@ describe("SearchResultCache", () => {
     expect(r2.page.total).toBe(2);
   });
 
+  it("rounds coordinates to 2 decimals in cache keys so precise coords never collide separately or leak", () => {
+    const k1 = buildSearchCacheKey({
+      ...baseInput,
+      lat: 21.145823,
+      lon: 79.088156,
+    });
+    const k2 = buildSearchCacheKey({
+      ...baseInput,
+      lat: 21.154111,
+      lon: 79.094222,
+    });
+    const k3 = buildSearchCacheKey({
+      ...baseInput,
+      lat: 21.16,
+      lon: 79.09,
+    });
+    expect(k1).toBe(k2);
+    expect(k1).not.toBe(k3);
+    const payload = normalizeSearchKeyPayload({
+      ...baseInput,
+      lat: 21.145823,
+      lon: 79.088156,
+    });
+    expect(payload).toContain('"lat":21.15');
+    expect(payload).toContain('"lon":79.09');
+    expect(payload).not.toContain("21.145823");
+    expect(payload).not.toContain("79.088156");
+  });
+
   it("keeps live restaurant slot reads decoupled from SearchResultCache", async () => {
     const { availabilityService } =
       await import("../src/lib/discovery/services");

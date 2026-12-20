@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatCoordForUrl,
   haversineKm,
   listLocalitiesForCity,
   resolveSelectedPoint,
+  roundCoordForSharing,
+  sanitizeCoordinatesForUrl,
 } from "../src/lib/discovery/geo";
 
 describe("geo distance utilities", () => {
@@ -59,5 +62,18 @@ describe("geo distance utilities", () => {
     expect(listLocalitiesForCity("nagpur")).toContain("Civil Lines");
     expect(listLocalitiesForCity("mumbai")).toContain("Bandra");
     expect(listLocalitiesForCity("unknown-city")).toEqual([]);
+  });
+
+  it("rounds coordinates to 2 decimals (~1 km) for shareable URLs and cache keys", () => {
+    expect(roundCoordForSharing(21.145823)).toBe(21.15);
+    expect(roundCoordForSharing(79.088156)).toBe(79.09);
+    expect(roundCoordForSharing(-0.001)).toBe(0);
+    expect(formatCoordForUrl(21.1)).toBe("21.10");
+    expect(sanitizeCoordinatesForUrl(21.145823, 79.088156)).toEqual({
+      lat: 21.15,
+      lon: 79.09,
+    });
+    expect(sanitizeCoordinatesForUrl(999, 79.088156)).toBeNull();
+    expect(sanitizeCoordinatesForUrl(21.145823, undefined)).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import Redis from "ioredis";
 import { createHash } from "node:crypto";
+import { roundCoordForSharing } from "./geo";
 import type { SearchInput, SearchPage } from "./services";
 
 export const MAX_LIST_STALENESS_SECONDS = 30;
@@ -43,8 +44,8 @@ export function normalizeSearchKeyPayload(input: SearchInput): string {
     price: input.price ?? "",
     rating: input.rating ?? "",
     distanceKm: input.distanceKm ?? "",
-    lat: typeof input.lat === "number" ? Number(input.lat.toFixed(3)) : "",
-    lon: typeof input.lon === "number" ? Number(input.lon.toFixed(3)) : "",
+    lat: typeof input.lat === "number" ? roundCoordForSharing(input.lat) : "",
+    lon: typeof input.lon === "number" ? roundCoordForSharing(input.lon) : "",
     locality: (input.locality ?? "").trim().toLowerCase(),
     hasOffers: Boolean(input.hasOffers),
     amenity: amenities,
