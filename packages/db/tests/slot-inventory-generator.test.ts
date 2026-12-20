@@ -139,4 +139,60 @@ describe("slot inventory generator", () => {
       generateInventoryWindow({} as PrismaClient, { days: 91 }),
     ).rejects.toThrow(/between 1 and 90/);
   });
+
+  it("defaults onlineCap to 70% of totalCovers for newly generated rows and respects onlineSharePct", async () => {
+    const defaultCreateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const customCreateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const baseOutlet = {
+      id: "outlet-cap",
+      instantConfirmation: true,
+      tables: [{ capacity: 10 }],
+      servicePeriods: [
+        {
+          weekdays: [4],
+          opensAt: "19:00",
+          closesAt: "20:00",
+          intervalMinutes: 30,
+        },
+      ],
+    };
+    const makeClient = (
+      outletOverride: Record<string, unknown>,
+      createMany: ReturnType<typeof vi.fn>,
+    ) =>
+      ({
+        outlet: {
+          findMany: vi
+            .fn()
+            .mockResolvedValue([{ ...baseOutlet, ...outletOverride }]),
+        },
+        booking: { findFirst: vi.fn().mockResolvedValue(null) },
+        blockedDate: { findUnique: vi.fn().mockResolvedValue(null) },
+        slotInventory: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          createMany,
+        },
+      }) as unknown as PrismaClient;
+
+    await generateInventoryWindow(makeClient({}, defaultCreateMany), {
+      startDate: new Date("2026-01-01T00:00:00.000Z"),
+      days: 1,
+    });
+    expect(
+      (defaultCreateMany.mock.calls[0]?.[0].data as { onlineCap: number }[])[0]
+        ?.onlineCap,
+    ).toBe(7);
+
+    await generateInventoryWindow(
+      makeClient({ onlineSharePct: 60 }, customCreateMany),
+      {
+        startDate: new Date("2026-01-01T00:00:00.000Z"),
+        days: 1,
+      },
+    );
+    expect(
+      (customCreateMany.mock.calls[0]?.[0].data as { onlineCap: number }[])[0]
+        ?.onlineCap,
+    ).toBe(6);
+  });
 });

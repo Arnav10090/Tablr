@@ -40,7 +40,48 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  PARTIALLY_REFUNDED
   REFUNDED
+}
+
+enum BookingKind {
+  INSTANT_FREE
+  INSTANT_DEPOSIT
+  REQUEST
+  PREPAID_VOUCHER
+}
+
+enum BookingEventType {
+  TRANSITION
+  MODIFIED
+  HOLD_EXTENDED
+  NOTE
+}
+
+enum ActorRole {
+  DINER
+  PARTNER
+  ADMIN
+  SYSTEM
+  PAYMENT_WEBHOOK
+}
+
+enum HoldKind {
+  CHECKOUT
+  PAYMENT
+  PARTNER_APPROVAL
+}
+
+enum HoldStatus {
+  ACTIVE
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+enum PaymentPurpose {
+  DEPOSIT
+  PREPAID_VOUCHER
 }
 
 enum OfferType {
@@ -49,19 +90,21 @@ enum OfferType {
 }
 
 model User {
-  id              String           @id @default(cuid())
-  phone           String?          @unique
-  email           String?          @unique
-  name            String?
-  language        String           @default("en")
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  consents        Consent[]
-  bookings        Booking[]
-  idempotencyKeys IdempotencyKey[]
-  notifications   Notification[]
-  loyaltyEntries  LoyaltyLedger[]
-  auditEntries    AuditLog[]
+  id                    String           @id @default(cuid())
+  phone                 String?          @unique
+  email                 String?          @unique
+  name                  String?
+  language              String           @default("en")
+  bookingSuspendedUntil DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  consents              Consent[]
+  bookings              Booking[]
+  slotHolds             SlotHold[]
+  idempotencyKeys       IdempotencyKey[]
+  notifications         Notification[]
+  loyaltyEntries        LoyaltyLedger[]
+  auditEntries          AuditLog[]
 }
 
 model Consent {
@@ -135,27 +178,32 @@ model Outlet {
   maxPartySize         Int                @default(20)
   bookingCutoffMinutes Int                @default(60)
   bookingWindowDays    Int                @default(30)
-  depositPaisePerGuest Int                @default(0)
-  dressCode            String             @default("Smart casual")
-  childrenPolicy       String             @default("Children welcome")
-  outsideFoodAllowed   Boolean            @default(false)
-  cancellationPolicy   String             @default("Free cancellation up to 2 hours before your reservation.")
-  cuisines            OutletCuisine[]
-  amenities           OutletAmenity[]
-  photos              Photo[]
-  menuPhotos          MenuPhoto[]
-  blockedDates        BlockedDate[]
-  collections         OutletCollection[]
-  servicePeriods      ServicePeriod[]
-  tables              DiningTable[]
-  inventory           SlotInventory[]
-  offers              Offer[]
-  reviews             Review[]
-  bookings            Booking[]
-  settlements         Settlement[]
-  redemptions         OfferRedemption[]
-  restaurant          Restaurant         @relation(fields: [restaurantId], references: [id])
-  city                City               @relation(fields: [cityId], references: [id])
+  depositPaisePerGuest     Int                @default(0)
+  freeCancelHours          Int                @default(24)
+  maxBookingsPerUserPerDay Int                @default(1)
+  tablePromiseCreditPaise  Int                @default(50000)
+  onlineSharePct           Int                @default(70)
+  dressCode                String             @default("Smart casual")
+  childrenPolicy           String             @default("Children welcome")
+  outsideFoodAllowed       Boolean            @default(false)
+  cancellationPolicy       String             @default("Free cancellation up to 2 hours before your reservation.")
+  cuisines                 OutletCuisine[]
+  amenities                OutletAmenity[]
+  photos                   Photo[]
+  menuPhotos               MenuPhoto[]
+  blockedDates             BlockedDate[]
+  collections              OutletCollection[]
+  servicePeriods           ServicePeriod[]
+  tables                   DiningTable[]
+  inventory                SlotInventory[]
+  offers                   Offer[]
+  reviews                  Review[]
+  bookings                 Booking[]
+  settlements              Settlement[]
+  redemptions              OfferRedemption[]
+  strikes                  PartnerStrike[]
+  restaurant               Restaurant         @relation(fields: [restaurantId], references: [id])
+  city                     City               @relation(fields: [cityId], references: [id])
 
   @@index([cityId, status])
 }
@@ -249,8 +297,13 @@ model SlotInventory {
   onlineCap            Int
   overbookingTolerance Int         @default(0)
   mode                 BookingMode @default(INSTANT)
+  isBlocked            Boolean     @default(false)
+  blockedReason        String?
+  isStopSell           Boolean     @default(false)
+  updatedAt            DateTime    @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
   outlet               Outlet      @relation(fields: [outletId], references: [id], onDelete: Cascade)
   bookings             Booking[]
+  holds                SlotHold[]
 
   @@unique([outletId, startsAt])
 }
@@ -279,6 +332,7 @@ model Offer {
   active               Boolean           @default(true)
   outlet               Outlet            @relation(fields: [outletId], references: [id], onDelete: Cascade)
   redemptions          OfferRedemption[]
+  bookings             Booking[]
 
   @@unique([outletId, title])
 }
@@ -302,24 +356,55 @@ model Review {
 }
 
 model Booking {
-  id              String            @id @default(cuid())
-  userId          String
-  outletId        String
-  inventoryId     String
-  partySize       Int
-  status          BookingStatus     @default(HELD)
-  idempotencyKey  String
-  version         Int               @default(1)
-  slotTime        DateTime
-  specialRequests String?
-  createdAt       DateTime          @default(now())
-  user            User              @relation(fields: [userId], references: [id])
-  outlet          Outlet            @relation(fields: [outletId], references: [id])
-  inventory       SlotInventory     @relation(fields: [inventoryId], references: [id])
-  events          BookingEvent[]
-  payments        Payment[]
-  redemptions     OfferRedemption[]
-  review          Review?
+  id                         String                   @id @default(cuid())
+  bookingCode                String?                  @unique @db.Char(8)
+  userId                     String
+  outletId                   String
+  inventoryId                String
+  offerId                    String?
+  parentBookingId            String?
+  bookingKind                BookingKind              @default(INSTANT_FREE)
+  partySize                  Int
+  turnMinutes                Int                      @default(90)
+  depositPaise               Int                      @default(0)
+  prepaidAmountPaise         Int                      @default(0)
+  freeCancelHours            Int                      @default(24)
+  cancellationPolicySnapshot String                   @default("")
+  modificationCount          Int                      @default(0)
+  status                     BookingStatus            @default(HELD)
+  idempotencyKey             String
+  version                    Int                      @default(1)
+  slotTime                   DateTime
+  specialRequests            String?
+  specialRequestTags         String[]                 @default([])
+  qrTokenHash                String?
+  holdExpiresAt              DateTime?
+  partnerDeadlineAt          DateTime?
+  confirmedAt                DateTime?
+  cancelledAt                DateTime?
+  checkedInAt                DateTime?
+  seatedAt                   DateTime?
+  completedAt                DateTime?
+  noShowAt                   DateTime?
+  declinedAt                 DateTime?
+  expiredAt                  DateTime?
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  user                       User                     @relation(fields: [userId], references: [id])
+  outlet                     Outlet                   @relation(fields: [outletId], references: [id])
+  inventory                  SlotInventory            @relation(fields: [inventoryId], references: [id])
+  offer                      Offer?                   @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  parentBooking              Booking?                 @relation("BookingRebook", fields: [parentBookingId], references: [id], onDelete: Restrict)
+  rebookedBookings           Booking[]                @relation("BookingRebook")
+  hold                       SlotHold?
+  events                     BookingEvent[]
+  payments                   Payment[]                @relation("PaymentBooking")
+  rebookedPayments           Payment[]                @relation("PaymentRebookedBooking")
+  refunds                    Refund[]
+  reconciliationMismatches   ReconciliationMismatch[]
+  partnerStrikes             PartnerStrike[]
+  redemptions                OfferRedemption[]
+  review                     Review?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, status, slotTime])
@@ -327,41 +412,193 @@ model Booking {
 }
 
 model BookingEvent {
-  id         String         @id @default(cuid())
-  bookingId  String
-  fromStatus BookingStatus?
-  toStatus   BookingStatus
-  actorId    String
-  reasonCode String
-  source     String
-  createdAt  DateTime       @default(now())
-  booking    Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  id             String           @id @default(cuid())
+  bookingId      String
+  fromStatus     BookingStatus?
+  toStatus       BookingStatus
+  eventType      BookingEventType @default(TRANSITION)
+  actorId        String
+  actorRole      ActorRole        @default(SYSTEM)
+  bookingVersion Int              @default(1)
+  reasonCode     String
+  source         String
+  correlationId  String?
+  metadata       Json?
+  createdAt      DateTime         @default(now())
+  booking        Booking          @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 
   @@index([bookingId, createdAt])
 }
 
-model IdempotencyKey {
-  key         String   @id
-  userId      String
-  requestHash String
-  response    Json?
-  createdAt   DateTime @default(now())
-  expiresAt   DateTime
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+model SlotHold {
+  id             String        @id @default(cuid())
+  bookingId      String        @unique
+  inventoryId    String
+  userId         String
+  covers         Int
+  kind           HoldKind      @default(CHECKOUT)
+  status         HoldStatus    @default(ACTIVE)
+  extensionCount Int           @default(0)
+  expiresAt      DateTime
+  maxExpiresAt   DateTime
+  releasedAt     DateTime?
+  releaseReason  String?
+  createdAt      DateTime      @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  updatedAt      DateTime      @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  booking        Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  inventory      SlotInventory @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+}
 
+model IdempotencyKey {
+  key            String
+  userId         String
+  endpoint       String    @default("legacy")
+  requestHash    String
+  status         String    @default("COMPLETED")
+  statusCode     Int?
+  resourceId     String?
+  response       Json?
+  leaseExpiresAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  expiresAt      DateTime
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, endpoint, key])
   @@index([userId, expiresAt])
 }
 
 model Payment {
-  id               String        @id @default(cuid())
-  bookingId        String
-  amountPaise      Int
-  status           PaymentStatus @default(CREATED)
-  gatewayReference String?
-  idempotencyKey   String        @unique
-  createdAt        DateTime      @default(now())
-  booking          Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  refunds          Refund[]
+  id                       String                   @id @default(cuid())
+  bookingId                String
+  rebookedBookingId        String?
+  currency                 String                   @default("INR")
+  gateway                  String?
+  purpose                  PaymentPurpose           @default(DEPOSIT)
+  gatewayOrderId           String?                  @unique
+  gatewayPaymentId         String?                  @unique
+  method                   String?
+  amountPaise              Int
+  refundedPaise            Int                      @default(0)
+  taxPaise                 Int                      @default(0)
+  status                   PaymentStatus            @default(CREATED)
+  gatewayReference         String?
+  idempotencyKey           String                   @unique
+  capturedAt               DateTime?
+  failedAt                 DateTime?
+  failureCode              String?
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  booking                  Booking                  @relation("PaymentBooking", fields: [bookingId], references: [id], onDelete: Restrict)
+  rebookedBooking          Booking?                 @relation("PaymentRebookedBooking", fields: [rebookedBookingId], references: [id], onDelete: Restrict)
+  refunds                  Refund[]
+  reconciliationMismatches ReconciliationMismatch[]
+}
+
+model Refund {
+  id              String    @id @default(cuid())
+  paymentId       String
+  bookingId       String?
+  amountPaise     Int
+  reasonCode      String
+  status          String    @default("PENDING")
+  gatewayRefundId String?   @unique
+  idempotencyKey  String?   @unique
+  failureCode     String?
+  processedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)")) @updatedAt
+  payment         Payment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  booking         Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+}
+
+model OutboxEvent {
+  id            String    @id @default(cuid())
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  dedupeKey     String    @unique
+  payload       Json
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  maxAttempts   Int       @default(8)
+  nextAttemptAt DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  lockedAt      DateTime?
+  lockedBy      String?
+  lastError     String?
+  createdAt     DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  publishedAt   DateTime?
+}
+
+model PaymentWebhookEvent {
+  gateway          String
+  gatewayEventId   String
+  eventType        String
+  gatewayOrderId   String?
+  gatewayPaymentId String?
+  payloadHash      String
+  status           String    @default("RECEIVED")
+  attempts         Int       @default(0)
+  lastError        String?
+  receivedAt       DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  processedAt      DateTime?
+
+  @@id([gateway, gatewayEventId])
+}
+
+model ReconciliationRun {
+  id            String                   @id @default(cuid())
+  kind          String
+  status        String                   @default("RUNNING")
+  windowStart   DateTime
+  windowEnd     DateTime
+  checkedCount  Int                      @default(0)
+  mismatchCount Int                      @default(0)
+  summary       Json?
+  lastError     String?
+  startedAt     DateTime                 @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  completedAt   DateTime?
+  mismatches    ReconciliationMismatch[]
+}
+
+model ReconciliationMismatch {
+  id                  String            @id @default(cuid())
+  runId               String
+  kind                String
+  paymentId           String?
+  bookingId           String?
+  gateway             String
+  gatewayOrderId      String?
+  gatewayPaymentId    String?
+  expectedAmountPaise Int?
+  actualAmountPaise   Int?
+  currency            String?
+  status              String            @default("OPEN")
+  details             Json?
+  createdAt           DateTime          @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  resolvedAt          DateTime?
+  run                 ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  payment             Payment?          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  booking             Booking?          @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+}
+
+model PartnerStrike {
+  id                    String    @id @default(cuid())
+  outletId              String
+  bookingId             String?
+  reasonCode            String
+  tablePromiseTriggered Boolean   @default(false)
+  creditPaise           Int       @default(0)
+  actorId               String
+  createdAt             DateTime  @default(dbgenerated("(timezone('UTC', now()))::timestamp(3)"))
+  resolvedAt            DateTime?
+  outlet                Outlet    @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  booking               Booking?  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([outletId, createdAt])
 }
 
 model OfferRedemption {
@@ -378,16 +615,6 @@ model OfferRedemption {
   offer           Offer    @relation(fields: [offerId], references: [id])
   outlet          Outlet   @relation(fields: [outletId], references: [id])
   booking         Booking  @relation(fields: [bookingId], references: [id])
-}
-
-model Refund {
-  id          String   @id @default(cuid())
-  paymentId   String
-  amountPaise Int
-  reasonCode  String
-  status      String   @default("PENDING")
-  createdAt   DateTime @default(now())
-  payment     Payment  @relation(fields: [paymentId], references: [id])
 }
 
 model Settlement {
@@ -421,8 +648,8 @@ model LoyaltyLedger {
   reason      String
   expiresAt   DateTime?
   reference   String?
-  createdAt   DateTime  @default(now())
-  user        User      @relation(fields: [userId], references: [id])
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id])
 }
 
 model AuditLog {

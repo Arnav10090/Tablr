@@ -68,7 +68,14 @@ export async function generateInventoryWindow(
       (sum, table) => sum + table.capacity,
       0,
     );
-    const onlineCap = Math.max(1, Math.floor(totalCovers * 0.8));
+    const onlineSharePct =
+      "onlineSharePct" in outlet && typeof outlet.onlineSharePct === "number"
+        ? outlet.onlineSharePct
+        : 70;
+    const onlineCap = Math.max(
+      1,
+      Math.floor((totalCovers * onlineSharePct) / 100),
+    );
     for (let dayOffset = 0; dayOffset < options.days; dayOffset += 1) {
       const localDay = new Date(
         Date.parse(`${firstDate}T00:00:00.000Z`) + dayOffset * 86_400_000,
