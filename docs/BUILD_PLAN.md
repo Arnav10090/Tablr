@@ -6,7 +6,7 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 
 - [x] **M0 Foundation** — Workspace, tooling, CI, containers, tokens, base layout, health endpoint, error handling, structured logging, validated config and feature flags. All workflow commands passed through `pnpm ci:local`; GitHub-hosted execution is pending a remote.
 - [x] **M1 Data and seed** — Core PRD entities, PostgreSQL schema/migrations, deterministic seed for 3 cities and 60 fictional restaurants with inventory and related content; integrity and idempotency integration tests pass locally.
-- [x] **M2 Discovery — follow-ups complete (ready for review)** — Search, SQL availability, filters/sorts, URL state, autocomplete, SEO city/cuisine pages, sitemap/robots, scale seed (`pnpm db:seed:scale`), `EXPLAIN`/`k6` benchmarks, real Haversine distance, ≤30s list caching + live slot test, Prisma 6.19.3 config migration, `WishlistStore`, `README.md` and `docs/RELEASE.md` are complete. M3 has not started.
+- [x] **M2 Discovery — performance gap closed (ready for review)** — Search, SQL availability (20-outlet fetch), deterministic `id ASC` pagination, Redis list cache + coalescing (TTL ≤ 30s, `s-maxage=15, stale-while-revalidate=15`), dropped redundant/HOT-breaking `SlotInventory` indexes (−912 MB), 4-replica Nginx `perf` Compose stack passing **2,127.4 req/s** at 200 VUs (0.00% errors), weekly `scale-seed.yml`, real Haversine distance, `WishlistStore`, `README.md`, and `docs/RELEASE.md` are complete. M3 has not started.
 - [ ] **M3 Restaurant page** — Public restaurant details, booking widget, offers, reviews, policies and structured data.
 - [ ] **M4 Booking engine** — Slot generation, holds, idempotency, booking state machine and concurrency safety.
 - [ ] **M5 Checkout/payments** — Offer rules, deposits, payment adapter, messages and confirmation.
@@ -31,6 +31,23 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 - [ ] ADM-01, ADM-02, ADM-03, ADM-04, ADM-05, ADM-07, ADM-09
 - [ ] SUP-01, SUP-02, SUP-03
 - [ ] NTF-01, NTF-02, NTF-03, NTF-04
+
+## 200-VU performance closure verification checkpoint
+
+`pnpm ci:local` exited 0 (1m59s) on a clean recreated `tablr_ci_local` database:
+
+- `pnpm test`: exit 0 (7 files, 24 tests — includes 5 new `search-cache.test.ts` tests proving ≤30s TTL cap with fake timers, in-flight coalescing, Redis outage fallback, and uncached live slot reads).
+- `pnpm db:migrate:deploy`: exit 0 (9 migrations applied, including `20261220234500_drop_redundant_slot_indexes`).
+- `pnpm test:integration`: exit 0 (1 file, 14 tests — includes `filters and sorts distance in SQL with stable tie-broken pagination`).
+- `pnpm e2e`: exit 0 (12 Playwright tests — autocomplete p95 test `195ms` total, availability p95 test `250ms` total, axe on 3 routes).
+- `pnpm check:js-budget`: exit 0 (`112,525` gzip bytes of `174,080`). `pnpm check:ci-parity`: exit 0 (`18/18`). `pnpm lint`: exit 0 (0 errors, 0 warnings). `pnpm audit --audit-level high`: exit 0 (0 vulns).
+
+Scale-out `k6` results on `tablr_scale` (4,000 outlets, 5.04M slots, 200 VUs, k6 capped `--cpus=2 --memory=512m`):
+
+- 1 replica after tuning (`stress`): **1,136.4 req/s**, search p95 **200.07 ms**, autocomplete p95 **174.75 ms**, 0.00% errors (**PASS**).
+- 4 replicas + Nginx warm (`realistic`, 1–3s think time): 93.6 req/s, search p50/p95 **2.61 / 120.86 ms**, autocomplete **2.19 / 125.22 ms**, 0.00% errors (**PASS**).
+- 4 replicas + Nginx warm (`stress`, 50 ms pause): **2,127.4 req/s**, search p50/p95 **29.78 / 111.74 ms**, autocomplete **20.59 / 87.64 ms**, 0.00% errors (**PASS** — exceeds PRD 2,000 RPS planning peak).
+- Cold burst on un-warmed 4 replicas (`realistic`): search p50/p95 `2.81 / 956.34 ms`, autocomplete `2.40 / 688.58 ms` (pre-warm pods before routing traffic). See `docs/PERF.md` and `docs/PROGRESS.md`.
 
 ## M2 follow-ups verification checkpoint
 

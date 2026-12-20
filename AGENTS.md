@@ -10,4 +10,4 @@
 - Keep public routes server-rendered and indexable; private routes must be noindex.
 - Never log PII or commit secrets. Read configuration from validated environment variables.
 - Write focused tests alongside features; use small conventional commits.
-- Record PRD-silent decisions in `docs/DECISIONS.md` and update `docs/BUILD_PLAN.md`, `PROGRESS.md`, and `docs/DECISIONS.md` at each checkpoint with actual command output summaries.
+- Record PRD-silent decisions in `docs/DECISIONS.md` and update `docs/BUILD_PLAN.md`, `docs/PROGRESS.md`, and `docs/DECISIONS.md` at each checkpoint with actual command output summaries.
