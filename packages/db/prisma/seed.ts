@@ -67,6 +67,17 @@ const amenities = [
   "Private dining",
 ];
 
+const IST_OFFSET_MINUTES = 330;
+function istDayStartUtc(daysAhead: number): Date {
+  const shifted = new Date(
+    Date.now() + (daysAhead * 86_400 + IST_OFFSET_MINUTES * 60) * 1000,
+  );
+  const dateKey = shifted.toISOString().slice(0, 10);
+  return new Date(
+    Date.parse(`${dateKey}T00:00:00.000Z`) - IST_OFFSET_MINUTES * 60_000,
+  );
+}
+
 function itemAt<T>(items: readonly T[], index: number): T {
   const item = items[index];
   if (item === undefined)
@@ -135,9 +146,22 @@ export async function seedDatabase(db: PrismaClient = prisma): Promise<void> {
         : city.slug === "pune"
           ? 73.8567
           : 72.8777;
+    const isPremiumDeposit = i % 4 === 3;
+    const isLowHonorOutlet = i % 10 === 4;
     const outlet = await db.outlet.upsert({
       where: { slug: `${city.slug}-table-${i + 1}` },
-      update: {},
+      update: {
+        honorRatePct: isLowHonorOutlet ? 94.5 : 99.2,
+        bookingCutoffMinutes: 60,
+        bookingWindowDays: 30,
+        depositPaisePerGuest: isPremiumDeposit ? 25000 : 0,
+        dressCode: isPremiumDeposit ? "Smart casual" : "Casual",
+        childrenPolicy: "Children welcome; high chairs available on request.",
+        outsideFoodAllowed: false,
+        cancellationPolicy: isPremiumDeposit
+          ? "Full refund if cancelled 24+ hours before the slot; 50% refund inside 24 hours; no refund for no-shows."
+          : "Free cancellation up to 2 hours before your reservation.",
+      },
       create: {
         restaurantId: restaurant.id,
         cityId: city.id,
@@ -162,6 +186,16 @@ export async function seedDatabase(db: PrismaClient = prisma): Promise<void> {
         rating: 4.1 + (i % 9) / 10,
         ratingCount: 22 + i * 3,
         instantConfirmation: i % 4 !== 0,
+        honorRatePct: isLowHonorOutlet ? 94.5 : 99.2,
+        bookingCutoffMinutes: 60,
+        bookingWindowDays: 30,
+        depositPaisePerGuest: isPremiumDeposit ? 25000 : 0,
+        dressCode: isPremiumDeposit ? "Smart casual" : "Casual",
+        childrenPolicy: "Children welcome; high chairs available on request.",
+        outsideFoodAllowed: false,
+        cancellationPolicy: isPremiumDeposit
+          ? "Full refund if cancelled 24+ hours before the slot; 50% refund inside 24 hours; no refund for no-shows."
+          : "Free cancellation up to 2 hours before your reservation.",
       },
     });
     const cuisineName = itemAt(cuisines, i % cuisines.length);
@@ -232,7 +266,34 @@ export async function seedDatabase(db: PrismaClient = prisma): Promise<void> {
           combinable: n >= 5,
         },
       });
+    if (i === 3) {
+      // Deterministic closed day for nagpur-table-4 (M3 closed-day testing).
+      const blockedDay = istDayStartUtc(5);
+      await db.blockedDate.upsert({
+        where: { outletId_date: { outletId: outlet.id, date: blockedDay } },
+        update: { reason: "Closed for a scheduled private event." },
+        create: {
+          outletId: outlet.id,
+          date: blockedDay,
+          reason: "Closed for a scheduled private event.",
+        },
+      });
+    }
     await generateInventoryWindow(db, { outletId: outlet.id, days: 30 });
+    if (i === 3) {
+      // Deterministic fully booked day for nagpur-table-4 (M3 no-slots testing).
+      const fullDayStart = istDayStartUtc(6);
+      const fullDayEnd = istDayStartUtc(7);
+      await db.$executeRaw`
+        UPDATE "SlotInventory"
+        SET "bookedCovers" = "onlineCap"
+        WHERE "outletId" = ${outlet.id}
+          AND "startsAt" >= ${fullDayStart}
+          AND "startsAt" < ${fullDayEnd}
+          AND "heldCovers" = 0
+          AND "bookedCovers" = 0
+      `;
+    }
     const offerStart = new Date();
     const offerEnd = new Date();
     offerEnd.setDate(offerEnd.getDate() + 90);
@@ -257,21 +318,25 @@ export async function seedDatabase(db: PrismaClient = prisma): Promise<void> {
         endsAt: offerEnd,
       },
     });
+    const reviewBodies = [
+      "A lovely meal and warm service.",
+      "Great flavors and a relaxed evening.",
+      "Thoughtful menu with something for everyone.",
+    ];
+    const reviewRatings = [5, 4, 3];
+    const reviewAgesDays = [12, 120, 310];
     await db.review.createMany({
       data: Array.from({ length: 3 }, (_, n) => ({
         outletId: outlet.id,
-        rating: 4 + (n % 2),
-        food: 4,
-        service: 4,
+        rating: itemAt(reviewRatings, n),
+        food: n === 2 ? 3 : 5,
+        service: n === 0 ? 5 : 4,
         ambience: 5,
-        value: 4,
-        body: itemAt(
-          [
-            "A lovely meal and warm service.",
-            "Great flavors and a relaxed evening.",
-            "Thoughtful menu with something for everyone.",
-          ],
-          n,
+        value: n === 2 ? 3 : 4,
+        body: itemAt(reviewBodies, n),
+        photos: n === 0 ? [`/placeholders/${cuisineSlug}.svg`] : [],
+        createdAt: new Date(
+          Date.now() - itemAt(reviewAgesDays, n) * 86_400_000,
         ),
       })),
       skipDuplicates: true,

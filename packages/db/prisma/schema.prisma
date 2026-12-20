@@ -127,11 +127,19 @@ model Outlet {
   priceForTwoPaise    Int
   rating              Decimal            @default(4.2) @db.Decimal(2, 1)
   ratingCount         Int                @default(0)
-  status              RestaurantStatus   @default(LIVE)
-  instantConfirmation Boolean            @default(true)
-  tablePromise        Boolean            @default(true)
-  verified            Boolean            @default(true)
-  maxPartySize        Int                @default(20)
+  status               RestaurantStatus   @default(LIVE)
+  instantConfirmation  Boolean            @default(true)
+  tablePromise         Boolean            @default(true)
+  verified             Boolean            @default(true)
+  honorRatePct         Decimal?           @db.Decimal(5, 2)
+  maxPartySize         Int                @default(20)
+  bookingCutoffMinutes Int                @default(60)
+  bookingWindowDays    Int                @default(30)
+  depositPaisePerGuest Int                @default(0)
+  dressCode            String             @default("Smart casual")
+  childrenPolicy       String             @default("Children welcome")
+  outsideFoodAllowed   Boolean            @default(false)
+  cancellationPolicy   String             @default("Free cancellation up to 2 hours before your reservation.")
   cuisines            OutletCuisine[]
   amenities           OutletAmenity[]
   photos              Photo[]
@@ -285,6 +293,7 @@ model Review {
   ambience  Int
   value     Int
   body      String
+  photos    String[] @default([])
   createdAt DateTime @default(now())
   outlet    Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
   booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
