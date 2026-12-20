@@ -8,7 +8,7 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 - [x] **M1 Data and seed** — Core PRD entities, PostgreSQL schema/migrations (11 migrations applied cleanly), deterministic seed for 3 cities and 60 fictional restaurants with inventory, blocked/full demo days, review photos, and related content.
 - [x] **M2 Discovery + Part A review fixes** — Search, SQL availability (20-outlet fetch, deferred `Photo`/`OutletCuisine` laterals), deterministic `id ASC` pagination, Redis list cache + coalescing (`TTL <= 30s`), `DISABLE_SEARCH_CACHE` bypass flag, skewed 5,500-query `diverse` k6 suite with `X-Cache` ratios, cold-path 50-VU/200-VU benchmarks, `SlotInventory` `fillfactor = 75` + contention benchmark, batched retention script/workflow/tests, 2-decimal location privacy + client-memory distance + log redaction, Playwright wall-clock assertions removed, and GitHub CI workflows hardened.
 - [x] **M3 Restaurant page (ready for review)** — Server-rendered `/restaurants/[city]/[slug]`, canonical/OG/schema.org JSON-LD (aligned strictly to visible ratings/reviews), accessible 5-photo lightbox, zoomable menu photo viewer, sticky live booking widget (mobile bottom sheet) reading uncached PostgreSQL inventory (`no-store, max-age=0`), `/checkout` stub (`noindex`), offers with full terms, policies block, reviews summary with REV-06 recency-weighted Bayesian rating, and data-derived RES-10 trust badges. M4 has not started.
-- [ ] **M4 Booking engine** — Slot generation, holds, idempotency, booking state machine and concurrency safety.
+- [ ] **M4 Booking engine** — Part A design amended (`2e00636`); **M4.1 complete** (schema foundation, 13 migrations, `@tablr/booking-engine` core, ESLint rule, tests). M4.2–M4.7 not started.
 - [ ] **M5 Checkout/payments** — Offer rules, deposits, payment adapter, messages and confirmation.
 - [ ] **M6 Booking management** — My Bookings, modify/cancel, reminders and Table Promise.
 - [ ] **M7 Partner dashboard** — Onboarding, inventory, reservation book and operations.
@@ -68,9 +68,31 @@ P0 requirement coverage is mapped to milestones below. Checkboxes track completi
 | RES-10      | Complete | `deriveTrustBadges` computes Instant Confirmation, Table Promise, and Verified Listing from DB fields (booking mode, `honorRatePct >= 97%`, verification status).                                                                                                              |
 | REV-06      | Complete | `computeBayesianRating` pure function (`C = 4.0`, `m = 10`, half-life `H = 180d`) tested in `rating.test.ts` and documented in `docs/DECISIONS.md`.                                                                                                                            |
 
+## M4.1 checkpoint verification
+
+`pnpm ci:local` exited 0 (3m10s) on a clean recreated `tablr_ci_local` database:
+
+- `pnpm install --frozen-lockfile`: exit 0 (1.5s; 6 workspace projects; lockfile up to date).
+- `pnpm typecheck`: exit 0 (`@tablr/booking-engine`, `@tablr/config`, `@tablr/ui`, `@tablr/db`, `@tablr/web`).
+- `pnpm lint`: exit 0 (0 errors, 0 warnings; includes `tablr/no-direct-booking-status-update`).
+- `pnpm format:check`: exit 0.
+- `pnpm check:noop-scripts`: exit 0 (6 package manifests checked).
+- `pnpm audit --audit-level high`: exit 0 (0 vulnerabilities).
+- `pnpm secret:scan`: exit 0 (147 tracked files and full Git history).
+- `pnpm test`: exit 0 (**16 files, 66 tests**, 2.18s).
+- `pnpm db:migrate:deploy`: exit 0 (**13 migrations**, incl. `20261221020000_payment_status_partially_refunded` and `20261221030000_booking_engine_foundation`).
+- `pnpm db:seed` (twice): exit 0 both runs (3 cities, 60 fictional outlets).
+- `pnpm test:integration`: exit 0 (**4 files, 25 tests**, 28.14s: `m4-schema` 7, `schema` 14, `m4-migration-smoke` 1, `retention` 3).
+- `pnpm build`: exit 0 (14 routes, `Middleware 34.4 kB`).
+- `pnpm e2e`: exit 0 (21 Playwright tests, 31.4s, `retries: 0`, axe 0 serious/critical).
+- `pnpm check:js-budget`: exit 0 (`112,525` gzip bytes of `174,080`).
+- `pnpm check:ci-parity`: exit 0 (`18/18` workflow commands match `ci:local`).
+
 ## Deviations and open questions
 
-- Stopped for review after Part A + Part B (M3); M4 has not started.
+- Stopped for review after Part A (`2e00636`) and M4.1; M4.2–M4.7 (reservations, holds, payments, webhooks, API routes) have not started.
+- Active PRD deviations logged in `docs/DECISIONS.md`: `PENDING_PARTNER → CANCELLED_BY_DINER` (vs PRD §14.2) and login before creating a hold (vs `ACC-03`).
+- Open question for Legal: DPDP account deletion (`ACC-07`) vs 8-year financial retention (PRD §13).
 - DIS-01 upcoming-booking card remains a signed-out placeholder until M4+; DIS-06, RES-07, and RES-09 are P1 and omitted.
 - On `tablr_scale` with 5,500 distinct skewed queries (`MODE=diverse`), cache-enabled 4 replicas reached `607.3 req/s` (`52.7%` HIT / `1.5%` COALESCED / `45.8%` MISS) and missed both p95 targets on a single 12-CPU laptop. Achieving 2,000 RPS on diverse queries in production needs PgBouncer, sized Postgres + read replicas (or OpenSearch per PRD §14.1), and multi-node load testing. See `docs/PERF.md`.
 - Hosted GitHub Actions checks that cannot be verified locally: Playwright OS library install/cache hit timing, `gitleaks-action@v2` license requirement on org repos, `scale-seed.yml` runner runtime/disk space, and `inventory-retention.yml` remote `DATABASE_URL` secret execution.

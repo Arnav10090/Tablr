@@ -2,12 +2,12 @@
 
 Last updated: 2026-12-20
 
-This file records implemented milestones, real command outputs, test failures encountered, and open items. Stopped for review after Part A and Part B (M3); M4 has not started.
+This file records implemented milestones, real command outputs, test failures encountered, and open items. Stopped for review after Part A (`docs/BOOKING_ENGINE.md` amendments, committed as `2e00636`) and Part B (**M4.1 only**: schema foundation, `@tablr/booking-engine` core, ESLint rule, and tests); M4.2–M4.7 have not started.
 
 ## Milestone status
 
 - **M0 Foundation: complete.**
-- **M1 Data and seed: complete.** 11 migrations applied cleanly (including `20261221000000_slot_inventory_fillfactor` and `20261221010000_restaurant_page_fields`).
+- **M1 Data and seed: complete.** 13 migrations now applied cleanly (11 pre-M4.1 + `20261221020000_payment_status_partially_refunded` and `20261221030000_booking_engine_foundation`).
 - **M2 Discovery + Part A review fixes (A1–A6): complete and committed.**
   - A1 (`8b9fccf`): `DISABLE_SEARCH_CACHE` bypass flag, `SharedArray` 5,500-query skewed `diverse` k6 suite, `X-Cache` counters on search and autocomplete, `p(99)` enabled, deferred `Photo`/`OutletCuisine` laterals (`10.08 → 5.06 ms`, `-47.0%` buffers), `connection_limit=5` in Compose perf profile, and rewritten honest `docs/PERF.md`.
   - A2 (`150fa1e`): `fillfactor = 75` migration on `SlotInventory`, full HOT-update A/B (`94.3% / 761.3 upd/s → 100.0% / 5,694.0 upd/s`, `+32.7%` heap), and 50-worker / 5-row `SELECT ... FOR UPDATE` contention benchmark (`1,208.2 txn/s`, p50/p95/p99 `22.31 / 110.81 / 146.94 ms`, `0` deadlocks/errors).
@@ -15,29 +15,42 @@ This file records implemented milestones, real command outputs, test failures en
   - A4 (`c24c7dd`, `aee71b5`): 2-decimal coordinate rounding in URLs (`middleware.ts` 307 redirect, `LocationPicker`), Redis cache keys, and cached SQL Haversine; precise browser geolocation kept solely in client memory (`client-location.ts` + `LiveDistance`); coordinate keys redacted in `logger.ts`.
   - A5 (`3e2cfaa`): Playwright wall-clock latency assertions removed and replaced with functional assertions; `retries: 0` set in `playwright.config.ts`.
   - A6 (`4079ac6`): `.github/workflows/ci.yml` and `.github/workflows/scale-seed.yml` hardened with least-privilege permissions, concurrency, Playwright browser cache, `--health-start-period`, timeouts, and `NODE_OPTIONS`.
-- **M3 Restaurant page (Part B: RES-01 to RES-06, RES-08, RES-10; REV-06): complete, ready for review.**
+- **M3 Restaurant page (Part B: RES-01 to RES-06, RES-08, RES-10; REV-06): complete.**
   - Server-rendered `/restaurants/[city]/[slug]`, canonical/OG/schema.org JSON-LD matching visible content, accessible 5-photo lightbox, zoomable menu viewer, sticky booking widget (mobile bottom sheet) backed by uncached `/api/v1/restaurants/[outletId]/availability` (`no-store, max-age=0`), `/checkout` stub (`noindex`), offers with full terms, policies block, reviews summary/filters with Bayesian recency-weighted rating (`C = 4.0`, `m = 10`, `H = 180d`), data-derived trust badges, `MapProvider` static placeholder, updated discovery/home/collection/sitemap links, and 8 new Playwright tests + axe checks.
-- **M4–M9: not started.**
+- **M4 Part A — Amended design document (`2e00636`): complete.**
+  - Applied all 12 review amendments to `docs/BOOKING_ENGINE.md` and recorded them (including PRD §14.2 and `ACC-03` deviations, MVP per-slot pacing capacity model + partner UI copy, growth math + cold archival path, migration ordering, resolved policy defaults, and Legal open question) in `docs/DECISIONS.md`.
+- **M4.1 — Schema foundation, `@tablr/booking-engine` core, and ESLint rule: complete, ready for review.**
+  - Added standalone enum migration `20261221020000_payment_status_partially_refunded` and additive migration `20261221030000_booking_engine_foundation` (defaults/backfills, `NOT VALID` → `VALIDATE CONSTRAINT`, `IdempotencyKey` composite PK `(userId, endpoint, key)`, `BookingEvent` and `Payment` FKs `ON DELETE RESTRICT`, `SlotHold`, `OutboxEvent`, `PaymentWebhookEvent`, `ReconciliationRun`, `ReconciliationMismatch`, `PartnerStrike`, new columns on `SlotInventory`/`Booking`/`BookingEvent`/`IdempotencyKey`/`Payment`/`Refund`/`Outlet`/`User`, no indexes on mutable `SlotInventory` columns).
+  - Updated `packages/db/prisma/slot-inventory-generator.ts` to default `onlineCap` to **70%** (`Outlet.onlineSharePct ?? 70`) for newly generated rows only. (`seed-scale.ts` retains hard-coded `28/36` for reproducibility against prior `docs/PERF.md` runs.)
+  - Created `@tablr/booking-engine` (`packages/booking-engine`) with zero runtime dependencies: `types.ts`, `state-machine.ts` (single transition table incl. `PENDING_PARTNER → CANCELLED_BY_DINER`, actor perms, guards, optimistic version check, `BookingEvent` / `NOTE` builders, `InvalidTransitionError`, `VersionConflictError`), `refund.ts` (pure integer-paise math using `ceil(paid / 2)` and `retained = paid - refund`), `booking-code.ts` (8-char unambiguous 31-char alphabet excluding `0, O, 1, I, L` via `crypto.randomInt`), and `clock.ts` (`getDbUtcNow` using `timezone('UTC', now())::timestamp(3)`).
+  - Added custom ESLint rule `tablr/no-direct-booking-status-update` (`scripts/eslint-rules/no-direct-booking-status-update.mjs`), enabled repo-wide and exempted only for `packages/booking-engine/src/state-machine.ts`.
+  - Updated `docs/SCHEMA.md`. No reservation, hold, payment, webhook, or API routes were implemented.
+- **M4.2–M4.7 & M5–M9 implementation: not started.**
 
-## Latest verification results (`pnpm ci:local` on clean `tablr_ci_local`, exit 0 in 2m3s)
+## Baseline verification (`pnpm ci:local` before Part A/B, exit 0 in 3m20s)
 
-| Command/check                    | Actual result                                                                                                                                                                           |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm install --frozen-lockfile` | Exit 0 (1.0s); lockfile up to date. pnpm noted ignored `esbuild` build scripts.                                                                                                         |
-| `pnpm typecheck`                 | Exit 0; config, UI, DB (`prisma validate`), and web `tsc --noEmit` passed.                                                                                                              |
-| `pnpm lint`                      | Exit 0; 0 errors, 0 warnings.                                                                                                                                                           |
-| `pnpm format:check`              | Exit 0; "All matched files use Prettier code style!"                                                                                                                                    |
-| `pnpm check:noop-scripts`        | Exit 0; 5 package manifests checked, no placeholders.                                                                                                                                   |
-| `pnpm audit --audit-level high`  | Exit 0; "No known vulnerabilities found".                                                                                                                                               |
-| `pnpm secret:scan`               | Exit 0; 126 tracked files and full Git history checked with no matches.                                                                                                                 |
-| `pnpm test`                      | Exit 0; 11 files, 44 tests passed (`rating`, `hours`, `trust-badges`, `structured-data`, `geo`, `logger`, `search-cache`, `config`, `api-error`, `slot-inventory-generator`, `tokens`). |
-| `pnpm db:migrate:deploy`         | Exit 0; 11 migrations applied cleanly.                                                                                                                                                  |
-| `pnpm db:seed` twice             | Exit 0 both runs; 3 cities and 60 fictional outlets each.                                                                                                                               |
-| `pnpm test:integration`          | Exit 0; 2 files, 17 tests passed sequentially (`schema.integration.test.ts` 14, `retention.integration.test.ts` 3).                                                                     |
-| `pnpm build`                     | Exit 0; 14 routes generated (including `/restaurants/[city]/[slug]`, `/api/v1/restaurants/[outletId]/availability`, `/checkout`, dynamic `/sitemap.xml`, `Middleware 34.4 kB`).         |
-| `pnpm e2e`                       | Exit 0; 21 Playwright tests passed in 10.9s (`retries: 0`, axe 0 serious/critical on 5 routes).                                                                                         |
-| `pnpm check:js-budget`           | Exit 0; `112,525` gzip bytes across 7 chunks (budget `174,080`).                                                                                                                        |
-| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                                                                                                                                |
+- Initial `pnpm ci:local` run exited 1 on `prettier --check .` due to uncommitted formatting issues and 3 duplicated rows in `docs/DECISIONS.md` from the prior session.
+- After removing those 3 duplicate rows and running Prettier on `docs/DECISIONS.md`, `pnpm ci:local` exited 0 (3m20s): 11 migrations, 11 unit files / 44 tests, 2 integration files / 17 tests (14.44s), 21 Playwright tests (55.0s), JS budget `112,525` / `174,080` bytes, CI parity `18/18`.
+
+## Latest M4.1 verification results (`pnpm ci:local` on clean `tablr_ci_local`, exit 0 in 3m10s)
+
+| Command/check                    | Actual result                                                                                                                                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm install --frozen-lockfile` | Exit 0 (1.5s); all 6 workspace projects; lockfile up to date.                                                                                                                                                                    |
+| `pnpm typecheck`                 | Exit 0; `@tablr/booking-engine`, `@tablr/config`, `@tablr/ui`, `@tablr/db` (`prisma validate`), and `@tablr/web` passed.                                                                                                         |
+| `pnpm lint`                      | Exit 0; 0 errors, 0 warnings (including `tablr/no-direct-booking-status-update`).                                                                                                                                                |
+| `pnpm format:check`              | Exit 0; "All matched files use Prettier code style!"                                                                                                                                                                             |
+| `pnpm check:noop-scripts`        | Exit 0; 6 package manifests checked, no placeholders.                                                                                                                                                                            |
+| `pnpm audit --audit-level high`  | Exit 0; "No known vulnerabilities found".                                                                                                                                                                                        |
+| `pnpm secret:scan`               | Exit 0; 147 tracked files and full Git history checked with no matches.                                                                                                                                                          |
+| `pnpm test`                      | Exit 0; **16 files, 66 tests passed** in 2.18s (includes `state-machine` 8, `refund` 4, `booking-code` 3, `clock` 3, `eslint-rule` 3, `slot-inventory-generator` 8, plus existing 37 web/config/ui tests).                       |
+| `pnpm db:migrate:deploy`         | Exit 0; **13 migrations applied cleanly** (including `20261221020000_payment_status_partially_refunded` and `20261221030000_booking_engine_foundation`).                                                                         |
+| `pnpm db:seed` twice             | Exit 0 both runs; 3 cities and 60 fictional outlets each.                                                                                                                                                                        |
+| `pnpm test:integration`          | Exit 0; **4 files, 25 tests passed** in 28.14s (`m4-schema.integration.test.ts` 7/341ms, `schema.integration.test.ts` 14/17,772ms, `m4-migration-smoke.integration.test.ts` 1/7,366ms, `retention.integration.test.ts` 3/145ms). |
+| `pnpm build`                     | Exit 0; 14 routes generated (`Middleware 34.4 kB`).                                                                                                                                                                              |
+| `pnpm e2e`                       | Exit 0; 21 Playwright tests passed in 31.4s (`retries: 0`, axe 0 serious/critical on 5 routes).                                                                                                                                  |
+| `pnpm check:js-budget`           | Exit 0; `112,525` gzip bytes across 7 chunks (budget `174,080`).                                                                                                                                                                 |
+| `pnpm check:ci-parity`           | Exit 0; all 18 workflow commands match `ci:local` order.                                                                                                                                                                         |
 
 ## Key benchmark results (see `docs/PERF.md` for full tables)
 
@@ -60,6 +73,8 @@ This file records implemented milestones, real command outputs, test failures en
    - `booking widget slots match...`: Playwright strict mode saw 2 `meta[name="robots"]` nodes after client `<Link>` navigation (`head` had `noindex, nofollow`, streaming `body` still had prior page's `index, follow`). Fixed test to check `head meta[name="robots"]` and direct SSR HTML of `/checkout`.
    - `gallery lightbox... work via keyboard`: `Escape` did not restore focus to the hero trigger button. Fixed `Escape` handlers in `photo-gallery.tsx` and `menu-viewer.tsx`.
    - `axe accessibility check` (×2 routes): `label-content-name-mismatch` on `.res-menu-card`. Removed overriding `aria-label` so visible caption text matches the accessible name.
+5. `packages/booking-engine/tests/eslint-rule.test.ts` (first M4.1 run) — `flags raw SQL updating Booking.status` returned `0` matches because `\b` before `"` failed after whitespace. **Fix:** replaced `\b` with `(?<![\w"])` and bounded the `SET` clause before `WHERE`/`RETURNING`/`;`, then added multi-column and unquoted SQL test cases.
+6. First M4.1 `pnpm typecheck` failed on `node:crypto` missing types in `@tablr/booking-engine`. **Fix:** added `@types/node` to `packages/booking-engine/package.json` `devDependencies`.
 
 ## Hosted CI items that cannot be verified locally (A6)
 
