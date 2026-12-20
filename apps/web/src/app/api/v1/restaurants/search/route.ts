@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { errorResponse } from "@/lib/api-error";
-import { searchService } from "@/lib/discovery/services";
+import { SEARCH_CACHE_CONTROL } from "@/lib/discovery/search-cache";
+import { cachedSearchService } from "@/lib/discovery/services";
 
 const querySchema = z.object({
   city: z.string().trim().min(1).max(80).default("nagpur"),
@@ -49,10 +50,13 @@ export async function GET(request: Request): Promise<Response> {
         },
         { status: 400 },
       );
-    return Response.json(await searchService.search(parsed.data), {
+    const { page, cacheStatus } =
+      await cachedSearchService.searchWithCacheStatus(parsed.data);
+    return Response.json(page, {
       headers: {
-        // Maximum 30s staleness (15s fresh + 15s stale-while-revalidate) per BK-11.
-        "Cache-Control": "public, max-age=15, stale-while-revalidate=15",
+        // Maximum 30s staleness (15s CDN s-maxage + 15s stale-while-revalidate) per BK-11.
+        "Cache-Control": SEARCH_CACHE_CONTROL,
+        "X-Cache": cacheStatus,
       },
     });
   } catch (error) {

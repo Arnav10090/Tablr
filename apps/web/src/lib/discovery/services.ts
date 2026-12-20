@@ -1,5 +1,9 @@
 import { Prisma, db } from "@tablr/db";
 import { resolveSelectedPoint } from "./geo";
+import {
+  createDefaultSearchCache,
+  type SearchResultCache,
+} from "./search-cache";
 
 export type SearchInput = {
   city: string;
@@ -45,8 +49,19 @@ export type SearchPage = {
 
 export interface AvailabilityService {
   findAvailable(
-    input: Pick<SearchInput, "city" | "date" | "time" | "partySize">,
+    input: Pick<SearchInput, "city" | "date" | "time" | "partySize"> & {
+      outletIds?: string[];
+    },
   ): Promise<Map<string, string[]>>;
+  /**
+   * Always reads live PostgreSQL inventory with no shared cache.
+   * Used by the restaurant page slot widget (M3) and checkout (M4/M5).
+   */
+  findLiveSlotsForOutlet(input: {
+    outletId: string;
+    date: string;
+    partySize: number;
+  }): Promise<string[]>;
 }
 
 export interface SearchService {
@@ -77,14 +92,20 @@ const autocompleteCache = new Map<
 
 export class PostgresAvailabilityService implements AvailabilityService {
   async findAvailable(
-    input: Pick<SearchInput, "city" | "date" | "time" | "partySize">,
+    input: Pick<SearchInput, "city" | "date" | "time" | "partySize"> & {
+      outletIds?: string[];
+    },
   ): Promise<Map<string, string[]>> {
     if (!input.date || !input.partySize) return new Map();
+    if (input.outletIds && input.outletIds.length === 0) return new Map();
     const from = localIstToUtc(input.date, input.time ?? "00:00");
     const to = input.time
       ? new Date(from.getTime() + 2 * 60 * 60_000)
       : localIstToUtc(input.date, "23:59");
     const dateStart = localIstToUtc(input.date, "00:00");
+    const outletFilter = input.outletIds
+      ? Prisma.sql`AND o.id IN (${Prisma.join(input.outletIds)})`
+      : Prisma.empty;
     const rows = await db.$queryRaw<
       { outletId: string; startsAt: Date }[]
     >(Prisma.sql`
@@ -96,6 +117,7 @@ export class PostgresAvailabilityService implements AvailabilityService {
         JOIN "Outlet" o ON o.id = s."outletId"
         JOIN "City" c ON c.id = o."cityId"
         WHERE c.slug = ${input.city} AND o.status = 'LIVE'
+          ${outletFilter}
           AND s."startsAt" >= ${from} AND s."startsAt" < ${to}
           AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
           AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
@@ -110,6 +132,30 @@ export class PostgresAvailabilityService implements AvailabilityService {
       result.set(row.outletId, values);
     }
     return result;
+  }
+
+  async findLiveSlotsForOutlet(input: {
+    outletId: string;
+    date: string;
+    partySize: number;
+  }): Promise<string[]> {
+    const from = localIstToUtc(input.date, "00:00");
+    const to = localIstToUtc(input.date, "23:59");
+    const rows = await db.$queryRaw<{ startsAt: Date }[]>(Prisma.sql`
+      SELECT s."startsAt"
+      FROM "SlotInventory" s
+      JOIN "Outlet" o ON o.id = s."outletId"
+      WHERE s."outletId" = ${input.outletId}
+        AND o.status = 'LIVE'
+        AND s."startsAt" >= ${from} AND s."startsAt" <= ${to}
+        AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+        AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+        AND NOT EXISTS (
+          SELECT 1 FROM "BlockedDate" b
+          WHERE b."outletId" = o.id AND b.date = ${from}
+        )
+      ORDER BY s."startsAt" ASC`);
+    return rows.map((row) => row.startsAt.toISOString());
   }
 }
 
@@ -146,9 +192,21 @@ const priceClauses = {
 export class PostgresSearchService implements SearchService {
   constructor(
     private readonly availability: AvailabilityService = new PostgresAvailabilityService(),
+    private readonly cache: SearchResultCache = createDefaultSearchCache(),
   ) {}
 
   async search(input: SearchInput): Promise<SearchPage> {
+    const { page } = await this.searchWithCacheStatus(input);
+    return page;
+  }
+
+  async searchWithCacheStatus(
+    input: SearchInput,
+  ): Promise<{ page: SearchPage; cacheStatus: "HIT" | "COALESCED" | "MISS" }> {
+    return this.cache.getOrLoad(input, () => this.searchUncached(input));
+  }
+
+  private async searchUncached(input: SearchInput): Promise<SearchPage> {
     const page = Math.max(1, input.page ?? 1);
     const offset = (page - 1) * 20;
     const query = normalizedQuery(input.q ?? "");
@@ -216,18 +274,18 @@ export class PostgresSearchService implements SearchService {
       : Prisma.empty;
     const order =
       input.sort === "rating"
-        ? Prisma.sql`listing.rating DESC, listing."ratingCount" DESC`
+        ? Prisma.sql`listing.rating DESC, listing."ratingCount" DESC, listing.id ASC`
         : input.sort === "price"
-          ? Prisma.sql`listing."priceForTwoPaise" ASC`
+          ? Prisma.sql`listing."priceForTwoPaise" ASC, listing.id ASC`
           : input.sort === "popularity"
-            ? Prisma.sql`listing."ratingCount" DESC`
+            ? Prisma.sql`listing."ratingCount" DESC, listing.id ASC`
             : input.sort === "offer"
-              ? Prisma.sql`listing.offer_title DESC NULLS LAST`
+              ? Prisma.sql`listing.offer_title DESC NULLS LAST, listing.id ASC`
               : input.sort === "distance"
                 ? selectedPoint
-                  ? Prisma.sql`listing.distance_km_raw ASC NULLS LAST, listing.rating DESC`
-                  : Prisma.sql`listing.rating DESC, listing."ratingCount" DESC`
-                : Prisma.sql`listing.relevance DESC, listing.rating DESC`;
+                  ? Prisma.sql`listing.distance_km_raw ASC NULLS LAST, listing.rating DESC, listing.id ASC`
+                  : Prisma.sql`listing.rating DESC, listing."ratingCount" DESC, listing.id ASC`
+                : Prisma.sql`listing.relevance DESC, listing.rating DESC, listing.id ASC`;
     const baseQuery = Prisma.sql`
       WITH listing AS (
         SELECT o.*, c.slug AS city_slug, p.url AS photo_url, cuisine_names.names AS cuisine_names,
@@ -247,14 +305,16 @@ export class PostgresSearchService implements SearchService {
         string_to_array(coalesce(listing.cuisine_names,''), ', ') AS cuisines, listing.offer_title AS offer,
         count(*) OVER()::int AS total
       FROM listing ORDER BY ${order} LIMIT 20 OFFSET ${offset}`;
-    const [rows, slots] = await Promise.all([
-      db.$queryRaw<
-        (Omit<RestaurantCard, "nextSlots" | "distanceLabel"> & {
-          total: number;
-        })[]
-      >(baseQuery),
-      this.availability.findAvailable(input),
-    ]);
+    const rows = await db.$queryRaw<
+      (Omit<RestaurantCard, "nextSlots" | "distanceLabel"> & {
+        total: number;
+      })[]
+    >(baseQuery);
+    const outletIds = rows.map((row) => row.id);
+    const slots =
+      input.date && input.partySize && outletIds.length > 0
+        ? await this.availability.findAvailable({ ...input, outletIds })
+        : new Map<string, string[]>();
     return {
       items: rows.map((row) => ({
         id: row.id,
@@ -325,4 +385,9 @@ export class PostgresSearchService implements SearchService {
   }
 }
 
-export const searchService: SearchService = new PostgresSearchService();
+export const availabilityService: AvailabilityService =
+  new PostgresAvailabilityService();
+export const searchService: SearchService = new PostgresSearchService(
+  availabilityService,
+);
+export const cachedSearchService = searchService as PostgresSearchService;

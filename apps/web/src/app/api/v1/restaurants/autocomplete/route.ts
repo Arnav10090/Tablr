@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { errorResponse } from "@/lib/api-error";
+import { SEARCH_CACHE_CONTROL } from "@/lib/discovery/search-cache";
 import { searchService } from "@/lib/discovery/services";
 
 const querySchema = z.object({
@@ -30,7 +31,7 @@ export async function GET(request: Request): Promise<Response> {
       { results },
       {
         headers: {
-          "Cache-Control": "public, max-age=15, stale-while-revalidate=30",
+          "Cache-Control": SEARCH_CACHE_CONTROL,
         },
       },
     );

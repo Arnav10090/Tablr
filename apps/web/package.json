@@ -14,6 +14,7 @@
     "@tablr/config": "workspace:*",
     "@tablr/db": "workspace:*",
     "@tablr/ui": "workspace:*",
+    "ioredis": "^6.2.0",
     "next": "^15.1.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
