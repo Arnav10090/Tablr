@@ -1,0 +1,20 @@
+[
+  "pnpm install --frozen-lockfile",
+  "pnpm typecheck",
+  "pnpm lint",
+  "pnpm format:check",
+  "pnpm check:noop-scripts",
+  "pnpm audit --audit-level high",
+  "pnpm secret:scan",
+  "pnpm test",
+  "pnpm --filter @tablr/db exec prisma validate",
+  "pnpm db:migrate:deploy",
+  "pnpm db:seed",
+  "pnpm db:seed",
+  "pnpm test:integration",
+  "pnpm build",
+  "pnpm playwright:install",
+  "pnpm e2e",
+  "pnpm check:js-budget",
+  "pnpm check:ci-parity"
+]

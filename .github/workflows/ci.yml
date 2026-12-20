@@ -1,0 +1,58 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tablr
+          POSTGRES_PASSWORD: tablr
+          POSTGRES_DB: tablr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tablr -d tablr"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://tablr:tablr@localhost:5432/tablr?schema=public
+      REDIS_URL: redis://localhost:6379
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      FEATURE_FLAGS: ""
+      INVENTORY_WINDOW_DAYS: "30"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm check:noop-scripts
+      - run: pnpm audit --audit-level high
+      - run: pnpm secret:scan
+      - run: pnpm test
+      - run: pnpm --filter @tablr/db exec prisma validate
+      - run: pnpm db:migrate:deploy
+      - run: pnpm db:seed
+      - run: pnpm db:seed
+      - run: pnpm test:integration
+      - run: pnpm build
+      - run: pnpm playwright:install
+      - run: pnpm e2e
+      - run: pnpm check:js-budget
+      - run: pnpm check:ci-parity

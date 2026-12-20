@@ -1,0 +1,44 @@
+import js from "@eslint/js";
+import importPlugin from "eslint-plugin-import";
+import jsxA11y from "eslint-plugin-jsx-a11y";
+import react from "eslint-plugin-react";
+import reactHooks from "eslint-plugin-react-hooks";
+import tseslint from "typescript-eslint";
+import globals from "globals";
+
+export default tseslint.config(
+  {
+    ignores: [
+      "**/.next/**",
+      "**/node_modules/**",
+      "**/generated/**",
+      "**/prisma/migrations/**",
+      "apps/web/next-env.d.ts",
+    ],
+  },
+  js.configs.recommended,
+  ...tseslint.configs.strict,
+  {
+    files: ["**/*.{ts,tsx,js,jsx,mjs}"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    plugins: {
+      import: importPlugin,
+      "jsx-a11y": jsxA11y,
+      react,
+      "react-hooks": reactHooks,
+    },
+    settings: { react: { version: "detect" } },
+    rules: {
+      "no-console": ["error", { allow: ["warn", "error"] }],
+      "import/no-duplicates": "error",
+      "import/no-unresolved": "off",
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
+      ...jsxA11y.configs.recommended.rules,
+    },
+  },
+  {
+    files: ["**/*.test.ts", "**/*.test.tsx", "scripts/**/*.mjs"],
+    rules: { "no-console": "off" },
+  },
+);

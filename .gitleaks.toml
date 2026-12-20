@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "The checked-in sample environment contains local-only example values."
+paths = ['''\.env\.example$''']

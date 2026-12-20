@@ -1,0 +1,431 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RestaurantStatus {
+  DRAFT
+  LIVE
+  PAUSED
+  CLOSED
+}
+
+enum BookingMode {
+  INSTANT
+  REQUEST
+}
+
+enum BookingStatus {
+  HELD
+  PAYMENT_PENDING
+  PENDING_PARTNER
+  CONFIRMED
+  DECLINED
+  EXPIRED
+  FAILED
+  CANCELLED_BY_DINER
+  CANCELLED_BY_RESTAURANT
+  CHECKED_IN
+  SEATED
+  COMPLETED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum OfferType {
+  BILL_PERCENT
+  PREPAID_VOUCHER
+}
+
+model User {
+  id              String           @id @default(cuid())
+  phone           String?          @unique
+  email           String?          @unique
+  name            String?
+  language        String           @default("en")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  consents        Consent[]
+  bookings        Booking[]
+  idempotencyKeys IdempotencyKey[]
+  notifications   Notification[]
+  loyaltyEntries  LoyaltyLedger[]
+  auditEntries    AuditLog[]
+}
+
+model Consent {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  granted   Boolean
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, kind])
+}
+
+model City {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  slug        String       @unique
+  state       String
+  outlets     Outlet[]
+  collections Collection[]
+}
+
+model Collection {
+  id          String             @id @default(cuid())
+  cityId      String
+  slug        String             @unique
+  title       String
+  description String
+  city        City               @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  outlets     OutletCollection[]
+}
+
+model OutletCollection {
+  outletId     String
+  collectionId String
+  outlet       Outlet     @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@id([outletId, collectionId])
+}
+
+model Restaurant {
+  id          String   @id @default(cuid())
+  name        String
+  brand       String?
+  slug        String   @unique
+  description String
+  outlets     Outlet[]
+  createdAt   DateTime @default(now())
+}
+
+model Outlet {
+  id                  String             @id @default(cuid())
+  restaurantId        String
+  cityId              String
+  name                String
+  slug                String             @unique
+  address             String
+  locality            String
+  latitude            Decimal            @db.Decimal(9, 6)
+  longitude           Decimal            @db.Decimal(9, 6)
+  fssaiNumber         String
+  priceForTwoPaise    Int
+  rating              Decimal            @default(4.2) @db.Decimal(2, 1)
+  ratingCount         Int                @default(0)
+  status              RestaurantStatus   @default(LIVE)
+  instantConfirmation Boolean            @default(true)
+  tablePromise        Boolean            @default(true)
+  verified            Boolean            @default(true)
+  maxPartySize        Int                @default(20)
+  cuisines            OutletCuisine[]
+  amenities           OutletAmenity[]
+  photos              Photo[]
+  menuPhotos          MenuPhoto[]
+  blockedDates        BlockedDate[]
+  collections         OutletCollection[]
+  servicePeriods      ServicePeriod[]
+  tables              DiningTable[]
+  inventory           SlotInventory[]
+  offers              Offer[]
+  reviews             Review[]
+  bookings            Booking[]
+  settlements         Settlement[]
+  redemptions         OfferRedemption[]
+  restaurant          Restaurant         @relation(fields: [restaurantId], references: [id])
+  city                City               @relation(fields: [cityId], references: [id])
+
+  @@index([cityId, status])
+}
+
+model Cuisine {
+  id      String          @id @default(cuid())
+  name    String          @unique
+  outlets OutletCuisine[]
+}
+
+model OutletCuisine {
+  outletId  String
+  cuisineId String
+  outlet    Outlet  @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  cuisine   Cuisine @relation(fields: [cuisineId], references: [id])
+
+  @@id([outletId, cuisineId])
+}
+
+model Amenity {
+  id      String          @id @default(cuid())
+  name    String          @unique
+  outlets OutletAmenity[]
+}
+
+model OutletAmenity {
+  outletId  String
+  amenityId String
+  outlet    Outlet  @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  amenity   Amenity @relation(fields: [amenityId], references: [id])
+
+  @@id([outletId, amenityId])
+}
+
+model Photo {
+  id        String @id @default(cuid())
+  outletId  String
+  url       String
+  alt       String
+  sortOrder Int
+  outlet    Outlet @relation(fields: [outletId], references: [id], onDelete: Cascade)
+
+  @@unique([outletId, sortOrder])
+  @@index([outletId, sortOrder])
+}
+
+model MenuPhoto {
+  id        String   @id @default(cuid())
+  outletId  String
+  url       String
+  alt       String
+  updatedAt DateTime @default(now())
+  outlet    Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+
+  @@unique([outletId])
+}
+
+model ServicePeriod {
+  id              String @id @default(cuid())
+  outletId        String
+  name            String
+  weekdays        Int[]
+  opensAt         String
+  closesAt        String
+  intervalMinutes Int
+  turnMinutes     Int
+  outlet          Outlet @relation(fields: [outletId], references: [id], onDelete: Cascade)
+
+  @@unique([outletId, name])
+}
+
+model DiningTable {
+  id         String  @id @default(cuid())
+  outletId   String
+  name       String
+  capacity   Int
+  section    String
+  combinable Boolean @default(false)
+  outlet     Outlet  @relation(fields: [outletId], references: [id], onDelete: Cascade)
+
+  @@unique([outletId, name])
+}
+
+model SlotInventory {
+  id                   String      @id @default(cuid())
+  outletId             String
+  startsAt             DateTime
+  totalCovers          Int
+  heldCovers           Int         @default(0)
+  bookedCovers         Int         @default(0)
+  onlineCap            Int
+  overbookingTolerance Int         @default(0)
+  mode                 BookingMode @default(INSTANT)
+  outlet               Outlet      @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  bookings             Booking[]
+
+  @@unique([outletId, startsAt])
+  @@index([outletId, startsAt])
+}
+
+model BlockedDate {
+  id       String   @id @default(cuid())
+  outletId String
+  date     DateTime
+  reason   String
+  outlet   Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+
+  @@unique([outletId, date])
+}
+
+model Offer {
+  id                   String            @id @default(cuid())
+  outletId             String
+  title                String
+  terms                String
+  type                 OfferType
+  percentOff           Int?
+  minimumSpendPaise    Int               @default(0)
+  maximumDiscountPaise Int?
+  startsAt             DateTime
+  endsAt               DateTime
+  active               Boolean           @default(true)
+  outlet               Outlet            @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  redemptions          OfferRedemption[]
+
+  @@unique([outletId, title])
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  outletId  String
+  bookingId String?  @unique
+  rating    Int
+  food      Int
+  service   Int
+  ambience  Int
+  value     Int
+  body      String
+  createdAt DateTime @default(now())
+  outlet    Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@unique([outletId, body])
+}
+
+model Booking {
+  id              String            @id @default(cuid())
+  userId          String
+  outletId        String
+  inventoryId     String
+  partySize       Int
+  status          BookingStatus     @default(HELD)
+  idempotencyKey  String
+  version         Int               @default(1)
+  slotTime        DateTime
+  specialRequests String?
+  createdAt       DateTime          @default(now())
+  user            User              @relation(fields: [userId], references: [id])
+  outlet          Outlet            @relation(fields: [outletId], references: [id])
+  inventory       SlotInventory     @relation(fields: [inventoryId], references: [id])
+  events          BookingEvent[]
+  payments        Payment[]
+  redemptions     OfferRedemption[]
+  review          Review?
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, slotTime])
+  @@index([outletId, slotTime])
+}
+
+model BookingEvent {
+  id         String         @id @default(cuid())
+  bookingId  String
+  fromStatus BookingStatus?
+  toStatus   BookingStatus
+  actorId    String
+  reasonCode String
+  source     String
+  createdAt  DateTime       @default(now())
+  booking    Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, createdAt])
+}
+
+model IdempotencyKey {
+  key         String   @id
+  userId      String
+  requestHash String
+  response    Json?
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Payment {
+  id               String        @id @default(cuid())
+  bookingId        String
+  amountPaise      Int
+  status           PaymentStatus @default(CREATED)
+  gatewayReference String?
+  idempotencyKey   String        @unique
+  createdAt        DateTime      @default(now())
+  booking          Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds          Refund[]
+}
+
+model OfferRedemption {
+  id              String   @id @default(cuid())
+  offerId         String
+  outletId        String
+  bookingId       String
+  proofMethod     String
+  proofReference  String
+  billAmountPaise Int
+  discountPaise   Int
+  flagged         Boolean  @default(false)
+  redeemedAt      DateTime @default(now())
+  offer           Offer    @relation(fields: [offerId], references: [id])
+  outlet          Outlet   @relation(fields: [outletId], references: [id])
+  booking         Booking  @relation(fields: [bookingId], references: [id])
+}
+
+model Refund {
+  id          String   @id @default(cuid())
+  paymentId   String
+  amountPaise Int
+  reasonCode  String
+  status      String   @default("PENDING")
+  createdAt   DateTime @default(now())
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+}
+
+model Settlement {
+  id              String    @id @default(cuid())
+  outletId        String
+  amountPaise     Int
+  commissionPaise Int
+  taxPaise        Int       @default(0)
+  status          String    @default("SCHEDULED")
+  scheduledAt     DateTime
+  settledAt       DateTime?
+  outlet          Outlet    @relation(fields: [outletId], references: [id])
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String?
+  template    String
+  channel     String
+  status      String    @default("QUEUED")
+  receipt     String?
+  createdAt   DateTime  @default(now())
+  deliveredAt DateTime?
+  user        User?     @relation(fields: [userId], references: [id])
+}
+
+model LoyaltyLedger {
+  id          String    @id @default(cuid())
+  userId      String
+  pointsDelta Int
+  reason      String
+  expiresAt   DateTime?
+  reference   String?
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  ipAddress  String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+}

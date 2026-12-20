@@ -1,0 +1,60 @@
+{
+  "name": "tablr",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @tablr/web dev",
+    "build": "pnpm --filter @tablr/web build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "e2e": "playwright test",
+    "playwright:install": "node scripts/install-playwright.mjs",
+    "db:migrate": "pnpm --filter @tablr/db prisma migrate dev",
+    "db:migrate:deploy": "pnpm --filter @tablr/db prisma migrate deploy",
+    "db:seed": "pnpm --filter @tablr/db prisma db seed",
+    "db:inventory": "pnpm --filter @tablr/db exec tsx prisma/generate-inventory.ts",
+    "check:noop-scripts": "node scripts/check-noop-scripts.mjs",
+    "check:js-budget": "node scripts/check-js-budget.mjs",
+    "check:ci-parity": "node scripts/check-ci-parity.mjs",
+    "secret:scan": "node scripts/secret-scan.mjs",
+    "ci:local": "node scripts/ci-local.mjs",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.51.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.14.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.2.11",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vite": "6.4.6",
+    "vitest": "^4.1.12"
+  },
+  "pnpm": {
+    "overrides": {
+      "vite": "6.4.6",
+      "postcss": "8.5.23",
+      "effect": "3.22.1",
+      "deepmerge-ts": "8.0.0"
+    }
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yml,yaml,css}": [
+      "prettier --write"
+    ]
+  }
+}

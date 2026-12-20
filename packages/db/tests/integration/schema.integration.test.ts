@@ -1,0 +1,235 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BookingStatus, PrismaClient } from "@prisma/client";
+import { seedDatabase } from "../../prisma/seed.js";
+
+const db = new PrismaClient();
+const suffix = `${Date.now()}`;
+let userId = "";
+let outletId = "";
+let inventoryId = "";
+let bookingId = "";
+
+beforeAll(async () => {
+  const city = await db.city.create({
+    data: {
+      name: `Test City ${suffix}`,
+      slug: `test-city-${suffix}`,
+      state: "Test",
+    },
+  });
+  const restaurant = await db.restaurant.create({
+    data: {
+      name: `Test Restaurant ${suffix}`,
+      slug: `test-restaurant-${suffix}`,
+      description: "Integration fixture",
+    },
+  });
+  const outlet = await db.outlet.create({
+    data: {
+      restaurantId: restaurant.id,
+      cityId: city.id,
+      name: `Test Outlet ${suffix}`,
+      slug: `test-outlet-${suffix}`,
+      address: "Test",
+      locality: "Test",
+      latitude: 1,
+      longitude: 1,
+      fssaiNumber: `TEST${suffix}`,
+      priceForTwoPaise: 10000,
+    },
+  });
+  const user = await db.user.create({
+    data: { phone: `9${suffix.slice(-9)}` },
+  });
+  const slotTime = new Date(Date.now() + 86_400_000);
+  const inventory = await db.slotInventory.create({
+    data: {
+      outletId: outlet.id,
+      startsAt: slotTime,
+      totalCovers: 4,
+      onlineCap: 4,
+    },
+  });
+  userId = user.id;
+  outletId = outlet.id;
+  inventoryId = inventory.id;
+  const booking = await db.booking.create({
+    data: {
+      userId,
+      outletId,
+      inventoryId,
+      partySize: 2,
+      idempotencyKey: `integration-${suffix}`,
+      slotTime,
+    },
+  });
+  bookingId = booking.id;
+});
+
+afterAll(async () => db.$disconnect());
+
+describe("M1 database integrity and seed", () => {
+  it("keeps seeding idempotent", async () => {
+    const before = await Promise.all([
+      db.outlet.count(),
+      db.photo.count(),
+      db.slotInventory.count(),
+      db.review.count(),
+    ]);
+    await seedDatabase(db);
+    const after = await Promise.all([
+      db.outlet.count(),
+      db.photo.count(),
+      db.slotInventory.count(),
+      db.review.count(),
+    ]);
+    expect(after).toEqual(before);
+  }, 180_000);
+
+  it("rejects overfilled slot inventory", async () => {
+    await expect(
+      db.slotInventory.update({
+        where: { id: inventoryId },
+        data: { heldCovers: 5 },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects held plus booked covers above total plus overbooking tolerance", async () => {
+    await expect(
+      db.slotInventory.update({
+        where: { id: inventoryId },
+        data: { overbookingTolerance: 1, heldCovers: 3, bookedCovers: 3 },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects online party size outside 1..20", async () => {
+    await expect(
+      db.booking.create({
+        data: {
+          userId,
+          outletId,
+          inventoryId,
+          partySize: 0,
+          idempotencyKey: `bad-party-${suffix}`,
+          slotTime: new Date(Date.now() + 86_400_000),
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects online party size 21", async () => {
+    await expect(
+      db.booking.create({
+        data: {
+          userId,
+          outletId,
+          inventoryId,
+          partySize: 21,
+          idempotencyKey: `party-21-${suffix}`,
+          slotTime: new Date(Date.now() + 86_400_000),
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects negative currency amounts", async () => {
+    await expect(
+      db.$executeRaw`UPDATE "Outlet" SET "priceForTwoPaise" = -1 WHERE "id" = ${outletId}`,
+    ).rejects.toThrow();
+  });
+
+  it("stores paise money fields as PostgreSQL integers", async () => {
+    const fields = await db.$queryRaw<
+      { table_name: string; column_name: string; data_type: string }[]
+    >`
+      SELECT table_name, column_name, data_type FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name ILIKE '%paise'
+      ORDER BY table_name, column_name`;
+    expect(fields.length).toBeGreaterThanOrEqual(10);
+    expect(fields.every((field) => field.data_type === "integer")).toBe(true);
+  });
+
+  it("rejects duplicate booking idempotency keys for one user", async () => {
+    await expect(
+      db.booking.create({
+        data: {
+          userId,
+          outletId,
+          inventoryId,
+          partySize: 2,
+          idempotencyKey: `integration-${suffix}`,
+          slotTime: new Date(Date.now() + 86_400_000),
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects duplicate idempotency key records", async () => {
+    const record = {
+      key: `key-${suffix}`,
+      userId,
+      requestHash: "fixture-hash",
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    await db.idempotencyKey.create({ data: record });
+    await expect(db.idempotencyKey.create({ data: record })).rejects.toThrow();
+  });
+
+  it("rejects duplicate outlet slot inventory", async () => {
+    const slot = await db.slotInventory.findUniqueOrThrow({
+      where: { id: inventoryId },
+    });
+    await expect(
+      db.slotInventory.create({
+        data: {
+          outletId,
+          startsAt: slot.startsAt,
+          totalCovers: 4,
+          onlineCap: 4,
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("rejects BookingEvent UPDATE and DELETE for the application connection", async () => {
+    const event = await db.bookingEvent.create({
+      data: {
+        bookingId,
+        fromStatus: null,
+        toStatus: "HELD",
+        actorId: userId,
+        reasonCode: "TEST_FIXTURE",
+        source: "integration-test",
+      },
+    });
+    await expect(
+      db.bookingEvent.update({
+        where: { id: event.id },
+        data: { source: "mutated" },
+      }),
+    ).rejects.toThrow(/append-only/);
+    await expect(
+      db.bookingEvent.delete({ where: { id: event.id } }),
+    ).rejects.toThrow(/append-only/);
+  });
+
+  it("keeps the booking status enum exactly aligned with PRD 14.2", () => {
+    expect(Object.values(BookingStatus)).toEqual([
+      "HELD",
+      "PAYMENT_PENDING",
+      "PENDING_PARTNER",
+      "CONFIRMED",
+      "DECLINED",
+      "EXPIRED",
+      "FAILED",
+      "CANCELLED_BY_DINER",
+      "CANCELLED_BY_RESTAURANT",
+      "CHECKED_IN",
+      "SEATED",
+      "COMPLETED",
+      "NO_SHOW",
+    ]);
+  });
+});
