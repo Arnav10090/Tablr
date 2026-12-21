@@ -59,6 +59,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: playwright-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tablr/db exec prisma generate
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check

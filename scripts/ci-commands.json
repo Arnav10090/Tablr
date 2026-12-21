@@ -1,5 +1,6 @@
 [
   "pnpm install --frozen-lockfile",
+  "pnpm --filter @tablr/db exec prisma generate",
   "pnpm typecheck",
   "pnpm lint",
   "pnpm format:check",
