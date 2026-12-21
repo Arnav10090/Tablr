@@ -9,6 +9,7 @@ import {
   classifyDbError,
   extractSqlState,
   generateBookingCode,
+  releaseHeld,
   reserveCovers,
   withBookingTransaction,
   type SqlClient,
@@ -887,6 +888,513 @@ async function runConditionalUpdateBenchmark(baseUrl: string): Promise<void> {
   }
 }
 
+async function runRejectionBenchmark(baseUrl: string): Promise<void> {
+  const observerUrl = process.env.OBSERVER_DATABASE_URL ?? baseUrl;
+  const workers = Number(process.env.WORKERS ?? 200);
+  const txnsPerWorker = Number(process.env.TXNS_PER_WORKER ?? 1);
+  const precheckFastFail = process.env.PRECHECK_FAST_FAIL === "true";
+  const viaPgBouncer =
+    process.env.VIA_PGBOUNCER === "true" || new URL(baseUrl).port === "6432";
+  const defaultPoolMax = viaPgBouncer ? workers + 2 : Math.min(workers + 2, 80);
+  const poolMax = Number(process.env.POOL_MAX ?? defaultPoolMax);
+
+  const observer = new PrismaClient({
+    datasources: { db: { url: withPoolSize(observerUrl, 3) } },
+  });
+  const dbName = await assertSafeBenchmarkDatabase(observer);
+  const rows = await observer.$queryRaw<SlotSnapshot[]>`
+    SELECT s.id, s."outletId", s."startsAt", s."totalCovers", s."onlineCap", s."heldCovers", s."bookedCovers"
+    FROM "SlotInventory" s
+    JOIN "Outlet" o ON o.id = s."outletId"
+    WHERE o.status = 'LIVE'
+      AND s."isBlocked" = false
+      AND s."isStopSell" = false
+      AND s."startsAt" >= timezone('UTC', now())::timestamp(3) + interval '2 days'
+      AND s."startsAt" <= timezone('UTC', now())::timestamp(3) + interval '20 days'
+    ORDER BY s.id ASC
+    LIMIT 1
+  `;
+  const target = rows[0];
+  if (!target) throw new Error("No live future SlotInventory row found.");
+
+  const pgPool = createPgSqlPool(baseUrl, { max: poolMax });
+  const precheckPool = precheckFastFail
+    ? createPgSqlPool(baseUrl, { max: poolMax })
+    : null;
+  let sampling = true;
+  let sampler: Promise<void> | null = null;
+
+  try {
+    await observer.$executeRaw`
+      UPDATE "SlotInventory"
+      SET "totalCovers" = 2, "onlineCap" = 2, "heldCovers" = 0, "bookedCovers" = 0,
+          "isBlocked" = false, "isStopSell" = false
+      WHERE id = ${target.id}
+    `;
+
+    let lockWaitSamples = 0;
+    let totalSamples = 0;
+    let maxConcurrentLockWaiters = 0;
+    const waitEventCounts: Record<string, number> = {};
+    sampler = (async () => {
+      while (sampling) {
+        const waiting = await observer.$queryRaw<
+          { wait_event: string | null; count: bigint }[]
+        >`
+          SELECT wait_event, count(*) AS count
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+          GROUP BY wait_event
+        `;
+        totalSamples += 1;
+        let sampleTotal = 0;
+        for (const row of waiting) {
+          const cnt = Number(row.count);
+          sampleTotal += cnt;
+          const key = row.wait_event ?? "unknown";
+          waitEventCounts[key] = (waitEventCounts[key] ?? 0) + cnt;
+        }
+        lockWaitSamples += sampleTotal;
+        if (sampleTotal > maxConcurrentLockWaiters) {
+          maxConcurrentLockWaiters = sampleTotal;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+
+    const allLatencies: number[] = [];
+    const rejectionLatencies: number[] = [];
+    const rejectionTimestamps: number[] = [];
+    let winners = 0;
+    let precheckRejections = 0;
+    let lockedRejections = 0;
+    let retries55P03 = 0;
+    let retries40P01 = 0;
+    let final55P03 = 0;
+    let otherErrors = 0;
+    let winnerFinishedAt: number | null = null;
+
+    const start = performance.now();
+
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (let i = 0; i < txnsPerWorker; i += 1) {
+          const t0 = performance.now();
+          try {
+            if (precheckPool) {
+              // EXPERIMENT ONLY (A4c): unlocked fast-fail read-only hint.
+              // NEVER used for success decisions; if true, still acquires row lock.
+              const c = await precheckPool.connect();
+              let canFit = true;
+              try {
+                const check = await c.query<{ canFit: boolean }>(
+                  `SELECT (
+                     "heldCovers" + "bookedCovers" + $2
+                       <= LEAST("onlineCap", "totalCovers" + "overbookingTolerance")
+                     AND "isBlocked" = false
+                     AND "isStopSell" = false
+                   ) AS "canFit"
+                   FROM "SlotInventory"
+                   WHERE id = $1`,
+                  [target.id, 2],
+                );
+                canFit = Boolean(check.rows[0]?.canFit);
+              } finally {
+                c.release();
+              }
+              if (!canFit) {
+                const doneAt = performance.now();
+                allLatencies.push(doneAt - t0);
+                rejectionLatencies.push(doneAt - t0);
+                rejectionTimestamps.push(doneAt);
+                precheckRejections += 1;
+                continue;
+              }
+            }
+
+            const reserved = await withBookingTransaction(
+              pgPool,
+              (tx) => reserveCovers(tx, { slotId: target.id, partySize: 2 }),
+              {
+                onRetry: (info) => {
+                  if (info.sqlstate === "55P03") retries55P03 += 1;
+                  else if (info.sqlstate === "40P01") retries40P01 += 1;
+                },
+              },
+            );
+            const doneAt = performance.now();
+            allLatencies.push(doneAt - t0);
+            if (reserved) {
+              winners += 1;
+              winnerFinishedAt = doneAt;
+            } else {
+              lockedRejections += 1;
+              rejectionLatencies.push(doneAt - t0);
+              rejectionTimestamps.push(doneAt);
+            }
+          } catch (err) {
+            allLatencies.push(performance.now() - t0);
+            if (
+              err instanceof LockContentionError &&
+              err.lastSqlState === "55P03"
+            ) {
+              final55P03 += 1;
+            } else {
+              otherErrors += 1;
+            }
+          }
+        }
+      }),
+    );
+
+    const elapsedMs = performance.now() - start;
+    sampling = false;
+    await sampler;
+
+    const after = await observer.slotInventory.findUniqueOrThrow({
+      where: { id: target.id },
+      select: { heldCovers: true, bookedCovers: true },
+    });
+    const driftRows =
+      after.heldCovers === 2 && after.bookedCovers === 0 ? 0 : 1;
+
+    allLatencies.sort((a, b) => a - b);
+    rejectionLatencies.sort((a, b) => a - b);
+    rejectionTimestamps.sort((a, b) => a - b);
+    const totalRejections = precheckRejections + lockedRejections;
+    const postFillTimes =
+      winnerFinishedAt === null
+        ? []
+        : rejectionTimestamps.filter((t) => t >= winnerFinishedAt);
+    const firstRejectionAfterFillMs =
+      winnerFinishedAt !== null && postFillTimes[0] !== undefined
+        ? Number((postFillTimes[0] - winnerFinishedAt).toFixed(2))
+        : null;
+    const postFillElapsedMs =
+      winnerFinishedAt !== null
+        ? Math.max(0.1, start + elapsedMs - winnerFinishedAt)
+        : elapsedMs;
+
+    const result = {
+      benchmark: "rejection_path",
+      experimentPrecheckFastFail: precheckFastFail,
+      database: dbName,
+      viaPgBouncer,
+      poolMax,
+      workers,
+      txnsPerWorker,
+      totalAttempts: workers * txnsPerWorker,
+      winners,
+      totalRejections,
+      precheckRejections,
+      lockedRejections,
+      elapsedMs: Number(elapsedMs.toFixed(1)),
+      rejectionThroughputPerSec: Number(
+        (totalRejections / (elapsedMs / 1000)).toFixed(1),
+      ),
+      postFillRejectionThroughputPerSec: Number(
+        (postFillTimes.length / (postFillElapsedMs / 1000)).toFixed(1),
+      ),
+      firstRejectionAfterFillMs,
+      latencyMs: {
+        p50: Number(percentile(allLatencies, 50).toFixed(2)),
+        p95: Number(percentile(allLatencies, 95).toFixed(2)),
+        p99: Number(percentile(allLatencies, 99).toFixed(2)),
+        max: Number((allLatencies[allLatencies.length - 1] ?? 0).toFixed(2)),
+      },
+      rejectionLatencyMs: {
+        p50: Number(percentile(rejectionLatencies, 50).toFixed(2)),
+        p95: Number(percentile(rejectionLatencies, 95).toFixed(2)),
+        p99: Number(percentile(rejectionLatencies, 99).toFixed(2)),
+        max: Number(
+          (rejectionLatencies[rejectionLatencies.length - 1] ?? 0).toFixed(2),
+        ),
+      },
+      lockWaits: {
+        samplerIntervals: totalSamples,
+        avgConcurrentLockWaiters:
+          totalSamples > 0
+            ? Number((lockWaitSamples / totalSamples).toFixed(1))
+            : 0,
+        maxConcurrentLockWaiters,
+        byWaitEvent: waitEventCounts,
+      },
+      retries: { "55P03": retries55P03, "40P01": retries40P01 },
+      errors: { final55P03, otherErrors },
+      driftRows,
+    };
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } finally {
+    sampling = false;
+    if (sampler) await sampler.catch(() => undefined);
+    await observer.$executeRaw`
+      UPDATE "SlotInventory"
+      SET "totalCovers" = ${target.totalCovers},
+          "onlineCap" = ${target.onlineCap},
+          "heldCovers" = 0,
+          "bookedCovers" = 0
+      WHERE id = ${target.id}
+    `;
+    await pgPool.end().catch(() => undefined);
+    if (precheckPool) await precheckPool.end().catch(() => undefined);
+    await observer.$disconnect();
+  }
+}
+
+async function runViralBenchmark(baseUrl: string): Promise<void> {
+  const observerUrl = process.env.OBSERVER_DATABASE_URL ?? baseUrl;
+  const workers = Number(process.env.WORKERS ?? 200);
+  const durationSeconds = Number(process.env.DURATION_SECONDS ?? 30);
+  const capacity = 30;
+  const viaPgBouncer =
+    process.env.VIA_PGBOUNCER === "true" || new URL(baseUrl).port === "6432";
+  const defaultPoolMax = viaPgBouncer ? workers + 2 : Math.min(workers + 2, 80);
+  const poolMax = Number(process.env.POOL_MAX ?? defaultPoolMax);
+
+  const observer = new PrismaClient({
+    datasources: { db: { url: withPoolSize(observerUrl, 3) } },
+  });
+  const dbName = await assertSafeBenchmarkDatabase(observer);
+  const rows = await observer.$queryRaw<SlotSnapshot[]>`
+    SELECT s.id, s."outletId", s."startsAt", s."totalCovers", s."onlineCap", s."heldCovers", s."bookedCovers"
+    FROM "SlotInventory" s
+    JOIN "Outlet" o ON o.id = s."outletId"
+    WHERE o.status = 'LIVE'
+      AND s."isBlocked" = false
+      AND s."isStopSell" = false
+      AND s."startsAt" >= timezone('UTC', now())::timestamp(3) + interval '2 days'
+      AND s."startsAt" <= timezone('UTC', now())::timestamp(3) + interval '20 days'
+    ORDER BY s.id ASC
+    LIMIT 1
+  `;
+  const target = rows[0];
+  if (!target) throw new Error("No live future SlotInventory row found.");
+
+  const pgPool = createPgSqlPool(baseUrl, { max: poolMax });
+  let sampling = true;
+  let sampler: Promise<void> | null = null;
+
+  try {
+    await observer.$executeRaw`
+      UPDATE "SlotInventory"
+      SET "totalCovers" = ${capacity}, "onlineCap" = ${capacity}, "heldCovers" = 0, "bookedCovers" = 0,
+          "isBlocked" = false, "isStopSell" = false
+      WHERE id = ${target.id}
+    `;
+
+    let lockWaitSamples = 0;
+    let totalSamples = 0;
+    let maxConcurrentLockWaiters = 0;
+    sampler = (async () => {
+      while (sampling) {
+        const waiting = await observer.$queryRaw<{ count: bigint }[]>`
+          SELECT count(*) AS count
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+        `;
+        totalSamples += 1;
+        const cnt = Number(waiting[0]?.count ?? 0n);
+        lockWaitSamples += cnt;
+        if (cnt > maxConcurrentLockWaiters) maxConcurrentLockWaiters = cnt;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    })();
+
+    const allLatencies: number[] = [];
+    const holdLatencies: number[] = [];
+    const releaseLatencies: number[] = [];
+    const rejectionLatencies: number[] = [];
+    let holdsGranted = 0;
+    let releasesCompleted = 0;
+    let rejections = 0;
+    let grantedCovers = 0;
+    let releasedCovers = 0;
+    let retries55P03 = 0;
+    let retries40P01 = 0;
+    let final55P03 = 0;
+    let otherErrors = 0;
+
+    const start = performance.now();
+    const deadline = start + durationSeconds * 1000;
+
+    await Promise.all(
+      Array.from({ length: workers }, async (_, w) => {
+        let state = (w + 1) * 2654435761;
+        const nextParty = () => {
+          state = (Math.imul(state ^ (state >>> 15), 2246822519) + 1) >>> 0;
+          return 1 + (state % 4);
+        };
+        while (performance.now() < deadline) {
+          const partySize = nextParty();
+          const t0 = performance.now();
+          let reserved = false;
+          try {
+            const res = await withBookingTransaction(
+              pgPool,
+              (tx) => reserveCovers(tx, { slotId: target.id, partySize }),
+              {
+                onRetry: (info) => {
+                  if (info.sqlstate === "55P03") retries55P03 += 1;
+                  else if (info.sqlstate === "40P01") retries40P01 += 1;
+                },
+              },
+            );
+            const dt = performance.now() - t0;
+            allLatencies.push(dt);
+            if (res) {
+              reserved = true;
+              holdsGranted += 1;
+              grantedCovers += partySize;
+              holdLatencies.push(dt);
+            } else {
+              rejections += 1;
+              rejectionLatencies.push(dt);
+            }
+          } catch (err) {
+            allLatencies.push(performance.now() - t0);
+            if (
+              err instanceof LockContentionError &&
+              err.lastSqlState === "55P03"
+            ) {
+              final55P03 += 1;
+            } else {
+              otherErrors += 1;
+            }
+          }
+
+          if (reserved) {
+            // Immediate release; keep retrying on transient contention so counters stay balanced.
+            let released = false;
+            for (let attempt = 0; attempt < 5 && !released; attempt += 1) {
+              const tr0 = performance.now();
+              try {
+                await withBookingTransaction(
+                  pgPool,
+                  (tx) => releaseHeld(tx, { slotId: target.id, partySize }),
+                  {
+                    onRetry: (info) => {
+                      if (info.sqlstate === "55P03") retries55P03 += 1;
+                      else if (info.sqlstate === "40P01") retries40P01 += 1;
+                    },
+                  },
+                );
+                const dr = performance.now() - tr0;
+                allLatencies.push(dr);
+                releaseLatencies.push(dr);
+                releasesCompleted += 1;
+                releasedCovers += partySize;
+                released = true;
+              } catch (err) {
+                if (
+                  err instanceof LockContentionError &&
+                  err.lastSqlState === "55P03"
+                ) {
+                  final55P03 += 1;
+                } else {
+                  otherErrors += 1;
+                }
+              }
+            }
+          }
+        }
+      }),
+    );
+
+    const elapsedMs = performance.now() - start;
+    sampling = false;
+    await sampler;
+
+    const after = await observer.slotInventory.findUniqueOrThrow({
+      where: { id: target.id },
+      select: { heldCovers: true, bookedCovers: true },
+    });
+    const expectedHeld = grantedCovers - releasedCovers;
+    const driftRows =
+      after.heldCovers === expectedHeld && after.bookedCovers === 0 ? 0 : 1;
+
+    allLatencies.sort((a, b) => a - b);
+    holdLatencies.sort((a, b) => a - b);
+    releaseLatencies.sort((a, b) => a - b);
+    rejectionLatencies.sort((a, b) => a - b);
+    const totalTxns = holdsGranted + releasesCompleted + rejections;
+
+    const result = {
+      benchmark: "viral_slot",
+      database: dbName,
+      viaPgBouncer,
+      poolMax,
+      capacity,
+      workers,
+      durationSeconds,
+      elapsedMs: Number(elapsedMs.toFixed(1)),
+      totalTxns,
+      holdsGranted,
+      releasesCompleted,
+      rejections,
+      grantedCovers,
+      releasedCovers,
+      throughputTxnPerSec: Number((totalTxns / (elapsedMs / 1000)).toFixed(1)),
+      holdsPerSec: Number((holdsGranted / (elapsedMs / 1000)).toFixed(1)),
+      rejectionsPerSec: Number((rejections / (elapsedMs / 1000)).toFixed(1)),
+      latencyMs: {
+        p50: Number(percentile(allLatencies, 50).toFixed(2)),
+        p95: Number(percentile(allLatencies, 95).toFixed(2)),
+        p99: Number(percentile(allLatencies, 99).toFixed(2)),
+        max: Number((allLatencies[allLatencies.length - 1] ?? 0).toFixed(2)),
+      },
+      holdLatencyMs: {
+        p50: Number(percentile(holdLatencies, 50).toFixed(2)),
+        p95: Number(percentile(holdLatencies, 95).toFixed(2)),
+        p99: Number(percentile(holdLatencies, 99).toFixed(2)),
+      },
+      releaseLatencyMs: {
+        p50: Number(percentile(releaseLatencies, 50).toFixed(2)),
+        p95: Number(percentile(releaseLatencies, 95).toFixed(2)),
+        p99: Number(percentile(releaseLatencies, 99).toFixed(2)),
+      },
+      rejectionLatencyMs: {
+        p50: Number(percentile(rejectionLatencies, 50).toFixed(2)),
+        p95: Number(percentile(rejectionLatencies, 95).toFixed(2)),
+        p99: Number(percentile(rejectionLatencies, 99).toFixed(2)),
+      },
+      lockWaits: {
+        samplerIntervals: totalSamples,
+        avgConcurrentLockWaiters:
+          totalSamples > 0
+            ? Number((lockWaitSamples / totalSamples).toFixed(1))
+            : 0,
+        maxConcurrentLockWaiters,
+      },
+      retries: { "55P03": retries55P03, "40P01": retries40P01 },
+      errors: { final55P03, otherErrors },
+      drift: {
+        driftRows,
+        finalHeldCovers: after.heldCovers,
+        finalBookedCovers: after.bookedCovers,
+        unreleasedCovers: expectedHeld,
+      },
+    };
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } finally {
+    sampling = false;
+    if (sampler) await sampler.catch(() => undefined);
+    await observer.$executeRaw`
+      UPDATE "SlotInventory"
+      SET "totalCovers" = ${target.totalCovers},
+          "onlineCap" = ${target.onlineCap},
+          "heldCovers" = 0,
+          "bookedCovers" = 0
+      WHERE id = ${target.id}
+    `;
+    await pgPool.end().catch(() => undefined);
+    await observer.$disconnect();
+  }
+}
+
 async function main() {
   const mode = process.argv[2] ?? "hot";
   const baseUrl =
@@ -898,9 +1406,13 @@ async function main() {
     await runContentionBenchmark(baseUrl);
   } else if (mode === "conditional-update") {
     await runConditionalUpdateBenchmark(baseUrl);
+  } else if (mode === "rejection") {
+    await runRejectionBenchmark(baseUrl);
+  } else if (mode === "viral") {
+    await runViralBenchmark(baseUrl);
   } else {
     throw new Error(
-      `Unknown benchmark mode "${mode}". Use "hot", "contention", or "conditional-update".`,
+      `Unknown benchmark mode "${mode}". Use "hot", "contention", "conditional-update", "rejection", or "viral".`,
     );
   }
 }

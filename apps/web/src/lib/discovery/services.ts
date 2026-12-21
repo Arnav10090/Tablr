@@ -201,17 +201,24 @@ export class PostgresAvailabilityService implements AvailabilityService {
         s."startsAt",
         s.mode,
         LEAST(
-          s."onlineCap" - s."heldCovers" - s."bookedCovers",
-          s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers"
+          s."onlineCap" - (s."heldCovers" - COALESCE(eh.expired_held, 0)) - s."bookedCovers",
+          s."totalCovers" + s."overbookingTolerance" - (s."heldCovers" - COALESCE(eh.expired_held, 0)) - s."bookedCovers"
         )::int AS "availableCovers"
       FROM "SlotInventory" s
       JOIN "Outlet" o ON o.id = s."outletId"
+      LEFT JOIN LATERAL (
+        SELECT SUM(h.covers)::int AS expired_held
+        FROM "SlotHold" h
+        WHERE h."inventoryId" = s.id
+          AND h."status" = 'ACTIVE'
+          AND h."expiresAt" <= timezone('UTC', now())::timestamp(3)
+      ) eh ON true
       WHERE s."outletId" = ${input.outletId}
         AND o.status = 'LIVE'
         AND s."startsAt" >= ${effectiveFrom} AND s."startsAt" <= ${to}
         AND s."isBlocked" = false AND s."isStopSell" = false
-        AND s."onlineCap" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
-        AND s."totalCovers" + s."overbookingTolerance" - s."heldCovers" - s."bookedCovers" >= ${input.partySize}
+        AND s."onlineCap" - (s."heldCovers" - COALESCE(eh.expired_held, 0)) - s."bookedCovers" >= ${input.partySize}
+        AND s."totalCovers" + s."overbookingTolerance" - (s."heldCovers" - COALESCE(eh.expired_held, 0)) - s."bookedCovers" >= ${input.partySize}
         AND NOT EXISTS (
           SELECT 1 FROM "BlockedDate" b
           WHERE b."outletId" = o.id AND b.date = ${from}

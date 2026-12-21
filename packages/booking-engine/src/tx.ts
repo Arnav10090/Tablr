@@ -148,13 +148,10 @@ export async function withBookingTransaction<T>(
     const client = await pool.connect();
     let destroyConnection = false;
     try {
-      await client.query("BEGIN");
-      await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
+      // Single simple-protocol multi-statement query (1 round-trip instead of 4).
+      // All settings are transaction-scoped via SET LOCAL (PgBouncer-safe).
       await client.query(
-        `SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`,
-      );
-      await client.query(
-        `SET LOCAL idle_in_transaction_session_timeout = '${idleInTransactionTimeoutMs}ms'`,
+        `BEGIN; SET LOCAL lock_timeout = '${lockTimeoutMs}ms'; SET LOCAL statement_timeout = '${statementTimeoutMs}ms'; SET LOCAL idle_in_transaction_session_timeout = '${idleInTransactionTimeoutMs}ms';`,
       );
 
       const tx = makeScopedTxClient(client);

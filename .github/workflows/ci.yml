@@ -32,6 +32,10 @@ jobs:
           --health-start-period 5s --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       DATABASE_URL: postgresql://tablr:tablr@localhost:5432/tablr?schema=public
+      # NOTE (CI honesty): PgBouncer is NOT provisioned as a service container in hosted CI.
+      # PGBOUNCER_DATABASE_URL is intentionally unset here, so the local-only test
+      # `set_local_does_not_leak (PgBouncer transaction pooling)` is skipped in hosted CI
+      # and runs locally via `pnpm ci:local` (Docker Compose `--profile pooler`).
       REDIS_URL: redis://localhost:6379
       NEXT_PUBLIC_APP_URL: http://localhost:3000
       FEATURE_FLAGS: ""

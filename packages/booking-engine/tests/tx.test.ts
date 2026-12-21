@@ -94,16 +94,16 @@ describe("retry_policy_unit", () => {
 
     expect(result.rows).toEqual([{ ok: 1 }]);
     expect(executed).toEqual([
-      "BEGIN",
-      "SET LOCAL lock_timeout = '2000ms'",
-      "SET LOCAL statement_timeout = '3000ms'",
-      "SET LOCAL idle_in_transaction_session_timeout = '5000ms'",
+      "BEGIN; SET LOCAL lock_timeout = '2000ms'; SET LOCAL statement_timeout = '3000ms'; SET LOCAL idle_in_transaction_session_timeout = '5000ms';",
       "SELECT 1 AS ok",
       "COMMIT",
     ]);
-    expect(executed.every((sql) => !/^SET\s+(?!LOCAL\b)/i.test(sql))).toBe(
-      true,
-    );
+    // Every SET inside the batch must be SET LOCAL (never session-level SET).
+    for (const sql of executed) {
+      for (const stmt of sql.split(";")) {
+        expect(/^\s*SET\s+(?!LOCAL\b)/i.test(stmt)).toBe(false);
+      }
+    }
     expect(released).toEqual([false]);
   });
 

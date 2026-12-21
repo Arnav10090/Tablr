@@ -70,6 +70,40 @@ export class InvariantViolationError extends BookingDomainError {
   }
 }
 
+export class ForbiddenError extends BookingDomainError {
+  constructor(message = "You are not allowed to modify this booking.") {
+    super("FORBIDDEN", 403, message);
+  }
+}
+
+export class BookingNotFoundError extends BookingDomainError {
+  constructor(message = "Booking not found.") {
+    super("BOOKING_NOT_FOUND", 404, message);
+  }
+}
+
+export class HoldExpiredError extends BookingDomainError {
+  constructor(message = "Hold has expired or is no longer active.") {
+    super("HOLD_EXPIRED", 409, message);
+  }
+}
+
+export class AbuseLimitExceededError extends BookingDomainError {
+  readonly limitKind: "OVERLAP" | "MAX_FUTURE" | "PER_OUTLET_DAY" | "SUSPENDED";
+
+  constructor(
+    limitKind: "OVERLAP" | "MAX_FUTURE" | "PER_OUTLET_DAY" | "SUSPENDED",
+    message?: string,
+  ) {
+    super(
+      "ABUSE_LIMIT_EXCEEDED",
+      422,
+      message ?? `Booking blocked by abuse limit (${limitKind}).`,
+    );
+    this.limitKind = limitKind;
+  }
+}
+
 const SQLSTATE_REGEX = /\b(40P01|40001|55P03|23514)\b/;
 
 export function extractSqlState(error: unknown): string | null {

@@ -57,8 +57,12 @@ export {
 } from "./booking-code.js";
 export type { RandomIntFn } from "./booking-code.js";
 export {
+  AbuseLimitExceededError,
   BookingDomainError,
+  BookingNotFoundError,
   CHECK_VIOLATION_SQLSTATE,
+  ForbiddenError,
+  HoldExpiredError,
   InvariantViolationError,
   LockContentionError,
   OutOfBookingWindowError,
@@ -107,3 +111,46 @@ export type {
   ReservedSlot,
   SlotCounters,
 } from "./reservation.js";
+export {
+  DEFAULT_TURN_MINUTES,
+  computeHoldAmounts,
+  determineBookingKind,
+  turnMinutesFor,
+} from "./policy.js";
+export type {
+  HoldAmounts,
+  OfferSelection,
+  TurnTimeOverrides,
+} from "./policy.js";
+export {
+  checkBookedCoversDrift,
+  checkBookingEventVersionGaps,
+  checkHeldCoversDrift,
+  checkOrphanOrMismatchedHolds,
+  runHoldIntegrityChecks,
+} from "./integrity.js";
+export type {
+  BookedCoversDriftRow,
+  BookingEventVersionGapRow,
+  HeldCoversDriftRow,
+  IntegrityReport,
+  OrphanHoldRow,
+} from "./integrity.js";
+export { enqueueOutbox } from "./outbox.js";
+export type { OutboxEventInput } from "./outbox.js";
+export {
+  reclaimExpiredHoldsForSlotLocked,
+  sweepExpiredHolds,
+} from "./reclaim.js";
+export type { ReclaimSummary, SweepSummary } from "./reclaim.js";
+export { abandonHold, createHold, extendHoldForPayment } from "./holds.js";
+export type {
+  AbandonHoldResult,
+  AbuseLimitKind,
+  AlternativeSlot,
+  BookingActor,
+  CreateHoldDeps,
+  CreateHoldInput,
+  CreateHoldResult,
+  ExtendHoldResult,
+} from "./holds.js";

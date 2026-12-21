@@ -143,6 +143,12 @@ try {
     return a.name.localeCompare(b.name);
   });
 
+  for (const row of rows) {
+    row.scope = row.name.includes("PgBouncer")
+      ? "local-only (PgBouncer)"
+      : "all";
+  }
+
   const total = rows.length;
   const passed = rows.filter((r) => r.status === "PASS").length;
   const failed = rows.filter((r) => r.status === "FAIL").length;
@@ -167,6 +173,14 @@ try {
     return String(value).replaceAll("|", "\\|").replaceAll("\n", " ");
   }
 
+  const lastCoverRow = rows.find(
+    (r) =>
+      r.suite === "integration" &&
+      r.name.includes("last_cover_race:") &&
+      r.name.includes("50 iterations"),
+  );
+  const localOnlyRows = rows.filter((r) => r.scope !== "all");
+
   const timestamp = new Date().toISOString();
   const lines = [
     "# Test Matrix",
@@ -186,13 +200,22 @@ try {
     `| **All** | **${total}** | **${passed}** | **${failed}** | **${skipped}** |`,
     ...(flaky > 0 ? ["", `Flaky tests: ${flaky}`] : []),
     "",
+    "## CI scope & race verification",
+    "",
+    localOnlyRows.length > 0
+      ? `- **Local-only tests (hosted CI skips when \`PGBOUNCER_DATABASE_URL\` is unset):** ${localOnlyRows.map((r) => `\`${escapeCell(r.name)}\``).join(", ")}. Run locally via \`pnpm ci:local\` (Docker Compose \`--profile pooler\`).`
+      : "- All tests run in both local and hosted CI.",
+    lastCoverRow
+      ? `- **\`last_cover_race\` check:** confirmed 50 workers × 50 iterations (2,500 trials) — \`${lastCoverRow.status}\` in \`${lastCoverRow.durationMs} ms\`.`
+      : "- **`last_cover_race` check:** NOT FOUND.",
+    "",
     "## All tests",
     "",
-    "| Suite | File | Test | Result | Duration (ms) |",
-    "| --- | --- | --- | --- | ---: |",
+    "| Suite | Scope | File | Test | Result | Duration (ms) |",
+    "| --- | --- | --- | --- | --- | ---: |",
     ...rows.map(
       (r) =>
-        `| ${r.suite} | \`${escapeCell(r.file)}\` | ${escapeCell(r.name)} | ${r.status} | ${r.durationMs} |`,
+        `| ${r.suite} | ${r.scope} | \`${escapeCell(r.file)}\` | ${escapeCell(r.name)} | ${r.status} | ${r.durationMs} |`,
     ),
     "",
   ];

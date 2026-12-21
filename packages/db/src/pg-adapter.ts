@@ -1,5 +1,34 @@
 import pg from "pg";
 
+const PG_TIMESTAMP_WITHOUT_TZ_OID = 1114;
+
+/**
+ * Treat PostgreSQL TIMESTAMP(3) (without time zone) values as exact UTC
+ * regardless of the Node.js process's local timezone (e.g. Asia/Kolkata).
+ */
+const utcTimestampTypes = {
+  getTypeParser(oid: number, format?: pg.TypeFormat) {
+    if (oid === PG_TIMESTAMP_WITHOUT_TZ_OID) {
+      return (value: string) => {
+        const normalized = value.endsWith("Z")
+          ? value
+          : `${value.replace(" ", "T")}Z`;
+        return new Date(normalized);
+      };
+    }
+    return pg.types.getTypeParser(oid, format);
+  },
+};
+
+function encodeUtcParam(value: unknown): unknown {
+  if (value instanceof Date) {
+    // Strip trailing 'Z' so PostgreSQL stores the exact UTC wall-clock digits
+    // into naive TIMESTAMP(3) columns even if session TimeZone is non-UTC.
+    return value.toISOString().replace("Z", "");
+  }
+  return value;
+}
+
 export type AdapterSqlResult<Row = Record<string, unknown>> = {
   rows: Row[];
   rowCount: number;
@@ -35,6 +64,7 @@ export function createPgSqlPool(
     max: options.max ?? 10,
     idleTimeoutMillis: options.idleTimeoutMillis ?? 10_000,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 10_000,
+    types: utcTimestampTypes,
   });
 
   return {
@@ -48,7 +78,7 @@ export function createPgSqlPool(
         ) {
           const result = await client.query(
             sql,
-            params ? [...params] : undefined,
+            params ? params.map(encodeUtcParam) : undefined,
           );
           return {
             rows: result.rows as Row[],

@@ -186,9 +186,53 @@ _\*2 `statement_timeout` errors (`57014`) on direct `200 × 1` full (`txWork max
 | Criterion                                        | Target                                                                  | Actual                                                           | Verdict                                                              |
 | ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------- |
 | 1. `50 × 5` counter-only vs baseline             | `>= 1,208.2 txn/s`, `p95 <= 110.81 ms`, `0` deadlocks/err, HOT `>= 95%` | `1,021.5 txn/s`, `p95 136.14 ms`, `0` deadlocks/err, HOT `96.5%` | **MISS** on throughput/p95 (round-trips + subqueries — see §1 above) |
+| 1b. `50 × 5` after A3 batched `BEGIN; SET LOCAL` | `>= 1,208.2 txn/s`, `p95 <= 110.81 ms`, `0` deadlocks/err, HOT `>= 95%` | `1,227.7 txn/s`, `p95 125.74 ms`, `0` deadlocks/err, HOT `96.4%` | **PASS** throughput; **MISS** p95 (+14.9 ms from Outlet/BlockedDate) |
 | 2. `50 × 50` full-tx                             | `>= 200 txn/s`, `p95 <= 300 ms`, `0` deadlocks, `0` drift               | `713.2 txn/s`, `p95 137.22 ms`, `0` deadlocks, `0` drift         | **PASS**                                                             |
 | 3. `200 × 50` full-tx (pooled, PgBouncer)        | `p95 <= 800 ms`, `55P03 < 1%`, `0` deadlocks, `0` drift                 | `p95 370.00 ms`, `55P03 0.0%`, `0` deadlocks, `0` drift          | **PASS**                                                             |
 | 4. `200 × 1` full-tx extreme hotspot (PgBouncer) | `0` deadlocks, `0` drift, graceful bounded latency                      | `0` deadlocks, `0` drift, `max 2,189.50 ms`, `0` errors          | **PASS**                                                             |
+
+> **Scope note (A4d):** The `"full"` shape in the M4.2 matrix inserts `Booking`, `SlotHold`, and `BookingEvent` after `reserveCovers`, and **excludes** the Tier 1 `User` row lock, the `BK-08` quota/overlap query, the `IdempotencyKey` insert/update, and the `OutboxEvent` insert. The end-to-end booking benchmark including all of those steps will be run at the end of **M4.4**.
+
+## M4.2b follow-up benchmarks (A3 batching, A4 rejection/viral, B6 EXPLAIN)
+
+All runs executed on `tablr_scale` (`fillfactor = 75`, 5.04M `SlotInventory` rows; Postgres `max_connections = 100`; PgBouncer `DEFAULT_POOL_SIZE = 25`). Direct runs stopped PgBouncer first so `poolMax <= 80` stayed under `max_connections = 100`.
+
+### 1. A3: `tx.ts` single simple-protocol `BEGIN; SET LOCAL ...;` (`50 × 5` counter-only, direct `pool=52`)
+
+| Variant                                     | Round-trips/tx | Throughput          | p50 / p95 / p99 / max                 | Waiters (avg / max) | HOT %   | `55P03` / `40P01` / err | Drift   |
+| ------------------------------------------- | -------------: | ------------------- | ------------------------------------- | ------------------- | ------- | ----------------------- | ------- |
+| Before (fresh run, separate `SET LOCAL`)    |              6 | `936.1 txn/s`       | `31.57 / 143.83 / 381.05 / 492.42 ms` | `27.1 / 45`         | `96.3%` | `0 / 0 / 0`             | `0 / 0` |
+| Prior recorded run (separate `SET LOCAL`)   |              6 | `1,021.5 txn/s`     | `26.94 / 136.14 / 296.77 / 483.40 ms` | `29.2 / 43`         | `96.5%` | `0 / 0 / 0`             | `0 / 0` |
+| **After (batched `BEGIN; SET LOCAL ...;`)** |          **3** | **`1,227.7 txn/s`** | `22.06 / 125.74 / 240.18 / 409.37 ms` | `33.0 / 45`         | `96.4%` | `0 / 0 / 0`             | `0 / 0` |
+
+Throughput improved **`+31.2%`** vs fresh before (`+20.2%` vs prior recorded run), `p95` dropped **`−12.6%`**, and `p99` dropped **`−37.0%`**.
+
+### 2. A4a & A4c: Rejection path (`totalCovers = 2`, 200 workers requesting 2 covers repeatedly)
+
+| Run                                         | Mode / pool            | Winners / Rejections  | Rej/s (overall / post-fill) | First rej after fill | p50 / p95 / p99 / max (all)                  | Waiters (avg / max) | `55P03` / err | Drift |
+| ------------------------------------------- | ---------------------- | --------------------- | --------------------------- | -------------------: | -------------------------------------------- | ------------------- | ------------- | ----- |
+| `200 × 1` (locked)                          | direct (`pool=80`)     | `1 / 199`             | `458.7 / 850.2`             |            `2.32 ms` | `322.04 / 405.38 / 418.12 / 427.88 ms`       | `0.0 / 0`           | `0 / 0`       | `0`   |
+| `200 × 5` (locked)                          | direct (`pool=80`)     | `1 / 999`             | `1,269.6 / 1,603.4`         |           `14.23 ms` | `97.99 / 383.59 / 505.15 / 566.61 ms`        | `0.1 / 1`           | `0 / 0`       | `0`   |
+| `200 × 5` (`PRECHECK_FAST_FAIL`, exp. only) | direct (`pool=40`)     | `1 / 999` (`800` pre) | `1,886.3 / 4,135.2`         |            `1.09 ms` | `12.38 / 438.28 / 468.80 / 471.92 ms`        | `0.1 / 2`           | `0 / 0`       | `0`   |
+| `200 × 1` (locked)                          | PgBouncer (`pool=202`) | `1 / 199`             | `183.4 / 1,348.1`           |            `0.74 ms` | `977.97 / 1,016.85 / 1,031.27 / 1,035.33 ms` | `0.0 / 2`           | `0 / 0`       | `0`   |
+| `200 × 5` (locked)                          | PgBouncer (`pool=202`) | `1 / 999`             | `709.0 / 1,750.1`           |            `4.36 ms` | `120.88 / 894.16 / 913.46 / 951.74 ms`       | `0.8 / 19`          | `0 / 0`       | `0`   |
+| `200 × 5` (`PRECHECK_FAST_FAIL`, exp. only) | PgBouncer (`pool=100`) | `1 / 999` (`800` pre) | `899.7 / 4,530.6`           |            `1.73 ms` | `34.98 / 956.78 / 984.72 / 1,002.53 ms`      | `1.3 / 23`          | `0 / 0`       | `0`   |
+
+> **A4c recommendation (experiment only — NOT shipped):** Do **not** add an unlocked pre-check to `@tablr/booking-engine`. See `docs/DECISIONS.md` for full reasoning (extra round-trip on successes, initial burst still hits lock, stale-rejection risk against lazy reclaim, and locked rejections already hit `1,603–1,750` post-fill rej/s with `0` `55P03`).
+
+### 3. A4b: Viral slot (capacity 30, 200 workers, party sizes 1..4, hold + immediate release loop, 30 s)
+
+| Mode / pool            | Total txns | Holds / Releases / Rej   | Throughput (txn/s / holds/s / rej/s) | Overall p50 / p95 / p99 / max           | Hold p95    | Release p95 | Rej p95     | Waiters (avg / max) | `55P03` / err | Drift |
+| ---------------------- | ---------: | ------------------------ | ------------------------------------ | --------------------------------------- | ----------- | ----------- | ----------- | ------------------- | ------------- | ----- |
+| direct (`pool=80`)     |   `54,269` | `2,395 / 2,395 / 49,479` | `1,798.1 / 79.4 / 1,639.4`           | `72.67 / 357.20 / 721.00 / 2,513.88 ms` | `713.52 ms` | `764.90 ms` | `240.36 ms` | `63.9 / 79`         | `0 / 0`       | `0`   |
+| PgBouncer (`pool=202`) |   `36,275` | `2,983 / 2,983 / 30,309` | `1,199.7 / 98.7 / 1,002.4`           | `153.28 / 252.52 / 390.41 / 931.08 ms`  | `309.96 ms` | `318.80 ms` | `215.96 ms` | `17.9 / 24`         | `0 / 0`       | `0`   |
+
+PgBouncer transaction pooling (`DEFAULT_POOL_SIZE = 25`) raised successful hold throughput by **`+24.3%`** (`79.4 → 98.7 holds/s`) while cutting viral-slot tail latency sharply (**p95 `−29.3%`, p99 `−45.9%`, max `−63.0%`**) and capping lock waiters (`24` vs `79`), with **`0` `55P03`** and **`0` drift**.
+
+### 4. B6: Live availability `EXPLAIN (ANALYZE, BUFFERS)` with expired-hold subtraction (`tablr_scale`)
+
+- Empty `SlotHold`: Planning `3.845 ms`, Execution `0.394 ms`, `shared hit=10 read=2` (optimizer picked `Seq Scan` on empty `SlotHold`).
+- With **500 mixed `SlotHold` rows** (40 `ACTIVE` — 20 expired, 20 unexpired — plus 460 `EXPIRED`, `ANALYZE "SlotHold"`, rolled back cleanly): Planning **`1.223 ms`**, Execution **`0.236 ms`**, Buffers **`shared hit=48`**; inner lateral probed **`Index Scan using "SlotHold_inventory_active_idx"`** (`loops=14`, `actual time=0.001..0.002 ms`, `shared hit=24`).
 
 ## Scale-seed schedule and bulk-insert note
 

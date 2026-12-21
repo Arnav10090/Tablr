@@ -35,5 +35,47 @@ describe("validated configuration", () => {
     });
     expect(defaults.DISABLE_SEARCH_CACHE).toBe(false);
     expect(defaults.INVENTORY_RETENTION_DAYS).toBe(30);
+    expect(defaults.HOLD_SWEEPER_INTERVAL_MS).toBe(10_000);
+  });
+  it("accepts pool sizes within the connection budget and rejects violations", () => {
+    const valid = parseEnvironment({
+      DATABASE_URL:
+        "postgresql://tablr:tablr@localhost:6432/tablr?connection_limit=5",
+      APP_REPLICAS: "4",
+      PRISMA_POOL_SIZE: "5",
+      PG_POOL_SIZE: "5",
+      PGBOUNCER_MAX_CLIENT_CONN: "500",
+      PGBOUNCER_SERVER_POOL_SIZE: "25",
+      DB_RESERVED_CONNECTIONS: "20",
+      DB_MAX_CONNECTIONS: "100",
+    });
+    expect(valid.APP_REPLICAS).toBe(4);
+
+    expect(() =>
+      parseEnvironment({
+        DATABASE_URL: "postgresql://tablr:tablr@localhost:6432/tablr",
+        APP_REPLICAS: "20",
+        PRISMA_POOL_SIZE: "15",
+        PG_POOL_SIZE: "15",
+        PGBOUNCER_MAX_CLIENT_CONN: "500",
+      }),
+    ).toThrow(/Connection budget exceeded: 20 replicas/);
+
+    expect(() =>
+      parseEnvironment({
+        DATABASE_URL: "postgresql://tablr:tablr@localhost:6432/tablr",
+        PGBOUNCER_SERVER_POOL_SIZE: "85",
+        DB_RESERVED_CONNECTIONS: "20",
+        DB_MAX_CONNECTIONS: "100",
+      }),
+    ).toThrow(/Server connection budget exceeded/);
+
+    expect(() =>
+      parseEnvironment({
+        DATABASE_URL:
+          "postgresql://tablr:tablr@localhost:6432/tablr?connection_limit=12",
+        PRISMA_POOL_SIZE: "5",
+      }),
+    ).toThrow(/connection_limit \(12\) exceeds PRISMA_POOL_SIZE \(5\)/);
   });
 });

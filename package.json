@@ -17,6 +17,7 @@
     "db:seed:scale": "pnpm --filter @tablr/db exec tsx prisma/seed-scale.ts",
     "db:inventory": "pnpm --filter @tablr/db exec tsx prisma/generate-inventory.ts",
     "db:inventory:prune": "pnpm --filter @tablr/db exec tsx prisma/prune-slot-inventory.ts",
+    "worker:sweeper": "pnpm --filter @tablr/db exec tsx src/sweeper-worker.ts",
     "check:noop-scripts": "node scripts/check-noop-scripts.mjs",
     "check:js-budget": "node scripts/check-js-budget.mjs",
     "check:ci-parity": "node scripts/check-ci-parity.mjs",
